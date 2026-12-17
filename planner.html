@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>iZiPowder: diffraction experiment planner</title>
+  <meta name="description" content="Plan a diffraction experiment with an area detector: project Debye-Scherrer cones on the detector at any energy, distance, rotation and tilt, and see the resolution you will reach.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M2 28 L8 26 L11 8 L14 25 L18 24 L20 15 L22 24 L30 27' fill='none' stroke='%232563eb' stroke-width='3' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="planner/planner.css">
+  <script src="https://cdn.jsdelivr.net/npm/plotly.js-basic-dist-min@4.3.1/plotly-basic.min.js" defer></script>
+  <script type="module" src="planner/planner.js"></script>
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M2 28 L8 26 L11 8 L14 25 L18 24 L20 15 L22 24 L30 27"/></svg>
+      <div>
+        <h1>iZi<span>Powder</span></h1>
+        <p>Plan a diffraction experiment: see where the rings fall on your detector and the resolution you reach.</p>
+      </div>
+    </div>
+    <nav class="tabs" aria-label="Pages">
+      <a href="./">Converter</a>
+      <a href="planner.html" aria-current="page">Planner</a>
+    </nav>
+  </header>
+
+  <main class="pl-layout">
+    <!-- setup -->
+    <section class="panel pl-setup">
+      <div class="panel-head"><h2>Setup</h2><button id="btn-reset" class="link">Reset</button></div>
+      <div class="pair">
+        <label class="field"><span>Detector</span><select id="det-type"></select></label>
+        <label class="field"><span>Model</span><select id="det-model"></select></label>
+      </div>
+      <p id="det-desc" class="hint"></p>
+      <div id="sliders"></div>
+      <div class="pair">
+        <label class="field"><span>Beamstop ⌀ (mm)</span>
+          <select id="bs-size">
+            <option value="0">None</option><option>1</option><option>1.5</option><option>2</option>
+            <option>2.5</option><option>3</option><option>4</option><option>5</option><option>8</option>
+          </select>
+        </label>
+        <label class="field"><span>Wavelength (Å)</span><input id="wl" type="number" step="any" min="0.05"></label>
+      </div>
+    </section>
+
+    <!-- detector view -->
+    <section class="panel pl-view">
+      <div class="panel-head">
+        <h2>Detector</h2>
+        <div class="view-tools">
+          <label class="inline">Units
+            <select id="unit" class="mini">
+              <option value="tth">2θ (°)</option><option value="d">d (Å)</option>
+              <option value="q">q (Å⁻¹)</option><option value="s">sinθ/λ (Å⁻¹)</option>
+            </select>
+          </label>
+          <label class="inline">Overlay
+            <select id="overlay" class="mini">
+              <option value="none">None</option><option value="pol">Polarisation</option>
+              <option value="sa">Solid angle</option><option value="fwhm">FWHM (resolution)</option>
+              <option value="tth">2θ map</option>
+            </select>
+          </label>
+          <label class="inline">Rings <input id="nlines" class="mini num" type="number" min="0" max="40" step="1"></label>
+        </div>
+      </div>
+      <div id="canvas-wrap" class="canvas-wrap">
+        <canvas id="canvas"></canvas>
+        <div id="hover" class="hover" hidden></div>
+        <div id="colorbar" class="colorbar" hidden><span id="cb-min"></span><i id="cb-grad"></i><span id="cb-max"></span><b id="cb-label"></b></div>
+        <div id="drop-hint" class="drop-hint">Drop a .cif file here to draw its rings</div>
+      </div>
+      <div id="summary" class="summary"></div>
+      <div id="pxrd-wrap" hidden>
+        <div class="panel-head sub"><h2>Powder pattern</h2><span id="pxrd-note" class="hint"></span></div>
+        <div id="pxrd" class="pxrd"></div>
+      </div>
+    </section>
+
+    <!-- reference, resolution, export -->
+    <section class="panel pl-side">
+      <div class="panel-head"><h2>Reference rings</h2></div>
+      <label class="field"><span>Sample</span>
+        <select id="ref"></select>
+      </label>
+      <div id="ref-cell" class="sub-box" hidden>
+        <div class="trio">
+          <label class="field"><span>a (Å)</span><input id="c-a" type="number" step="any" value="5"></label>
+          <label class="field"><span>b (Å)</span><input id="c-b" type="number" step="any" value="5"></label>
+          <label class="field"><span>c (Å)</span><input id="c-c" type="number" step="any" value="5"></label>
+          <label class="field"><span>α (°)</span><input id="c-al" type="number" step="any" value="90"></label>
+          <label class="field"><span>β (°)</span><input id="c-be" type="number" step="any" value="90"></label>
+          <label class="field"><span>γ (°)</span><input id="c-ga" type="number" step="any" value="90"></label>
+        </div>
+        <label class="field"><span>Lattice centring</span>
+          <select id="c-cen"><option>P</option><option>I</option><option>F</option><option>C</option><option>A</option><option>B</option><option value="R">R (hexagonal axes)</option></select>
+        </label>
+        <p class="hint">Positions only: every reflection the centring allows is drawn, with equal weight.</p>
+      </div>
+      <div id="ref-cif" class="sub-box" hidden>
+        <label class="btn-file">Choose a CIF file<input id="cif-input" type="file" accept=".cif,.txt"></label>
+        <p class="hint">Or drop it on the detector. Intensities are calculated from the structure.</p>
+      </div>
+      <div id="ref-info" class="ref-info"></div>
+      <label class="field" id="minint-wrap"><span>Hide rings weaker than (%)</span><input id="minint" type="number" min="0" max="100" step="0.5"></label>
+
+      <div class="panel-head spaced"><h2>Resolution</h2></div>
+      <p class="hint">Estimated instrumental peak width (FWHM in 2θ). The terms add in quadrature.</p>
+      <div class="pair">
+        <label class="field"><span>Sensor</span><select id="r-sensor"></select></label>
+        <label class="field"><span>Thickness (mm)</span><input id="r-thick" type="number" step="any" min="0"></label>
+        <label class="field"><span>Sample ⌀ in beam (mm)</span><input id="r-sample" type="number" step="any" min="0"></label>
+        <label class="field"><span>Divergence (mrad)</span><input id="r-div" type="number" step="any" min="0"></label>
+        <label class="field"><span>Bandwidth ΔE/E</span><input id="r-bw" type="number" step="any" min="0"></label>
+        <label class="field"><span>Polarisation (horiz.)</span><input id="pol" type="number" step="0.01" min="0" max="1"></label>
+      </div>
+      <div id="res-info" class="ref-info"></div>
+
+      <div class="panel-head spaced"><h2>Save and export</h2></div>
+      <div class="buttons">
+        <button id="btn-poni">Download pyFAI .poni</button>
+        <button id="btn-lines" disabled>Download ring list (.csv)</button>
+        <button id="btn-save">Save setup (.json)</button>
+        <label class="btn-file">Load setup (.json)<input id="load-input" type="file" accept=".json"></label>
+        <button id="btn-link">Copy link to this setup</button>
+      </div>
+      <div id="messages" class="messages"></div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    The planner is an independent JavaScript implementation of the ideas in
+    <a href="https://github.com/LennardKrause/xrdPlanner" target="_blank" rel="noopener">xrdPlanner</a>
+    by Lennard Krause and co-workers
+    (<a href="https://doi.org/10.1107/S1600577523011086" target="_blank" rel="noopener"><i>J. Synchrotron Rad.</i> 31 (2024)</a>),
+    which is a desktop application licensed under GPL-3.0. Please cite their article when the planner helps your work.
+    Resolution terms follow
+    <a href="https://doi.org/10.1107/S2053273321007506" target="_blank" rel="noopener">Chernyshov et al., <i>Acta Cryst.</i> A77 (2021)</a>.
+    Scattering factors and absorption data from <a href="https://github.com/xraypy/XrayDB" target="_blank" rel="noopener">XrayDB</a>.
+    Everything runs in your browser.
+  </footer>
+</body>
+</html>

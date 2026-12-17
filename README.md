@@ -35,6 +35,32 @@ NeXus/HDF5, and XY / XYE / CSV text. Gzip-compressed files (`.gz`) open too. Cli
 * Optional header for XY / XYE / CSV output, optional Rigaku attenuator correction on reading.
 * Warnings from xrdconv (rounded counts, clipped values, uneven steps) are shown next to the result.
 
+## Experiment planner
+
+The second page, `planner.html`, plans a diffraction experiment with an area
+detector, in the spirit of [xrdPlanner](https://github.com/LennardKrause/xrdPlanner)
+(L. Krause et al., [J. Synchrotron Rad. 31 (2024)](https://doi.org/10.1107/S1600577523011086)).
+It is an independent JavaScript implementation that follows the geometry
+conventions documented by xrdPlanner (which is a GPL-3.0 desktop application;
+none of its code is used here). Please cite the xrdPlanner article when the
+planner helps your work.
+
+* Detector bank (PILATUS3/4, EIGER2, MPCCD, Rayonix, PHOTON, Perkin-Elmer, Varex, CITIUS) drawn module by module.
+* Energy (or wavelength), distance, rotation, tilt, vertical and horizontal offset, beamstop size and distance.
+* Rings of constant 2θ, d, q or sinθ/λ, the highest angle and best d-spacing reached, the angle up to which rings are complete, beam centre and PONI.
+* Reference rings for calibrants (LaB6, CeO2, Si, Al2O3, Cr2O3, ZnO, NaCl, Ni, Cu, Al, Au, silver behenate),
+  for any unit cell and lattice centring, or from a CIF file with intensities
+  calculated from the structure (kinematic, no anomalous scattering). Click a ring for its hkl.
+* Overlays of polarisation, solid angle, 2θ and estimated instrumental FWHM.
+  The FWHM adds pixel size, sensor parallax (from the sensor's absorption), sample size,
+  divergence and bandwidth in quadrature, after
+  [Chernyshov et al., Acta Cryst. A77 (2021)](https://doi.org/10.1107/S2053273321007506), with a Caglioti U, V, W fit.
+* Simulated 1D powder pattern with those peak widths, with the part covered by the detector shaded.
+* Downloads: a pyFAI `.poni` file (checked against pyFAI 2026.9), the ring list as CSV, and the setup as JSON; a shareable link.
+
+Scattering factors (Waasmaier-Kirfel) and absorption data (Elam) come from
+[XrayDB](https://github.com/xraypy/XrayDB) (MIT), in `planner/xdata.js`.
+
 ## Run it locally
 
 It is a static site with no build step. Serve the folder with any web server
@@ -57,6 +83,7 @@ Then open http://localhost:8000. The first visit downloads the Python runtime
 | `worker.js` | Web worker that loads Pyodide and xrdconv |
 | `py/bridge.py` | Python glue between the page and xrdconv |
 | `config.js` | Pyodide and xrdconv versions |
+| `planner.html`, `planner/` | Experiment planner: geometry, crystallography, detector bank, page logic |
 | `wheels/` | xrdconv wheel, used only when PyPI cannot be reached |
 
 ## Updating xrdconv
