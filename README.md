@@ -44,8 +44,6 @@ python3 -m http.server 8000
 Then open http://localhost:8000. The first visit downloads the Python runtime
 (about 10 MB, cached afterwards), so it needs an internet connection.
 
-
-
 ## Layout
 
 | File | Role |
