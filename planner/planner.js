@@ -1049,7 +1049,11 @@ function renderPxrd() {
     margin: { l: 48, r: 12, t: 8, b: 40 },
     paper_bgcolor: "rgba(0,0,0,0)", plot_bgcolor: "rgba(0,0,0,0)",
     font: { color: text, size: 12 },
-    xaxis: { title: { text: unitTitle }, gridcolor: line, zeroline: false, autorange: S.unit === "d" ? "reversed" : true },
+    xaxis: S.unit === "d"
+      // d runs to infinity at low angle: show from just past the largest d-spacing down to the smallest
+      ? { title: { text: unitTitle }, gridcolor: line, zeroline: false, autorange: false,
+          range: [Math.min(U.from(t0, lam), Math.max(...lines.map((L) => L.d)) * 1.15), U.from(tmax, lam)] }
+      : { title: { text: unitTitle }, gridcolor: line, zeroline: false, autorange: true },
     yaxis: { title: { text: "Intensity (%)" }, gridcolor: line, zeroline: false, range: [-8, 105] },
     showlegend: false, shapes,
   }, { displaylogo: false, responsive: true });

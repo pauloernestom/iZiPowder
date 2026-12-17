@@ -105,3 +105,6 @@ input.num { width: 58px !important; }
 .zoom-bar #zoom-level { color: var(--muted); padding: 0 4px; font-variant-numeric: tabular-nums; }
 .zoom-bar #zoom-level:empty { display: none; }
 .zoom-help { width: 20px; height: 20px; display: grid; place-items: center; border-radius: 50%; color: var(--muted); border: 1px solid var(--line); cursor: help; margin-right: 2px; }
+.view-help { margin: 8px 0 0; font-size: 12.5px; color: var(--muted); line-height: 1.7; }
+.view-help b { color: var(--text); font-weight: 600; }
+.view-help kbd { font-family: var(--mono); font-size: 11px; padding: 0 5px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; background: var(--bg); color: var(--text); }
