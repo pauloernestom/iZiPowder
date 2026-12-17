@@ -4,6 +4,8 @@ import * as G from "./geometry.js";
 import * as X from "./crystal.js";
 import { DETECTORS, SENSORS } from "./detectors.js";
 import XDATA from "./xdata.js";
+import { PRESETS, presetId, presetFromXrdPlanner } from "./presets.js";
+import * as A from "./absorption.js";
 
 const $ = (s) => document.querySelector(s);
 const DEG = G.DEG;
@@ -17,6 +19,11 @@ const DEFAULTS = {
   ref: "none", minint: 1,
   cell: { a: 5, b: 5, c: 5, al: 90, be: 90, ga: 90, cen: "P" },
   res: { sensor: "Si", thick: 0.45, sample: 0.3, div: 0.05, bw: 1.4e-4 },
+  preset: "",
+  limits: { energy: [3, 100], dist: [20, 2000], rota: [-80, 80], tilt: [-45, 45], yoff: [-400, 400], xoff: [-400, 400], bsdist: [5, 1000] },
+  bsList: [1, 1.5, 2, 2.5, 3, 4, 5, 8],
+  abs: { src: "ref", formula: "", density: 0, thick: 0.5, pack: 0.6, thr: 50 },
+  customDet: {},
 };
 
 const SLIDERS = [
@@ -37,6 +44,7 @@ let visibleLines = [];    // lines drawn, with tth and relative intensity
 let allLines = [];        // every reachable line at this energy
 let selected = null;      // index into visibleLines
 let cifStruct = null;     // last CIF read
+let importedPreset = null; // last xrdPlanner settings file loaded
 
 function loadState() {
   let s = null;
@@ -51,7 +59,12 @@ function mergeInto(base, extra) {
   if (!extra || typeof extra !== "object") return base;
   for (const k of Object.keys(base)) {
     if (extra[k] === undefined) continue;
-    if (base[k] && typeof base[k] === "object") mergeInto(base[k], extra[k]);
+    if (k === "customDet") {
+      base[k] = {};
+      for (const [name, spec] of Object.entries(extra[k] || {})) if (validSpec(spec)) base[k][name] = spec;
+    } else if (Array.isArray(base[k])) {
+      if (Array.isArray(extra[k]) && extra[k].every(Number.isFinite) && (k === "bsList" || extra[k].length === base[k].length)) base[k] = extra[k].slice();
+    } else if (base[k] && typeof base[k] === "object") mergeInto(base[k], extra[k]);
     else if (typeof extra[k] === typeof base[k] && (typeof extra[k] !== "number" || Number.isFinite(extra[k]))) base[k] = extra[k];
   }
   return base;
@@ -59,14 +72,27 @@ function mergeInto(base, extra) {
 // defaults overlaid with a saved state, checked against what this page offers
 function merge(base, extra) {
   mergeInto(base, extra);
-  if (!DETECTORS[base.det]) { base.det = DEFAULTS.det; base.model = DEFAULTS.model; }
-  if (!DETECTORS[base.det].size[base.model]) base.model = Object.keys(DETECTORS[base.det].size)[0];
+  const dets = { ...DETECTORS, ...base.customDet };
+  if (!dets[base.det]) { base.det = DEFAULTS.det; base.model = DEFAULTS.model; }
+  if (!dets[base.det].size[base.model]) base.model = Object.keys(dets[base.det].size)[0];
   if (!SENSORS[base.res.sensor]) base.res.sensor = "Si";
   return base;
 }
 const saveState = debounce(() => {
   try { localStorage.setItem("izipowder-planner", JSON.stringify(S)); } catch { /* private mode */ }
 }, 300);
+
+// detector specs: built-in bank plus the user's own
+const allDets = () => ({ ...DETECTORS, ...S.customDet });
+const detSpec = (name = S.det) => allDets()[name];
+
+function validSpec(d) {
+  if (!d || typeof d !== "object") return false;
+  const pos = (x) => Number.isFinite(x) && x > 0, nn = (x) => Number.isFinite(x) && x >= 0;
+  if (!(pos(d.pxs) && pos(d.hmp) && pos(d.vmp) && nn(d.hgp) && nn(d.vgp) && nn(d.cbh || 0))) return false;
+  const sizes = Object.values(d.size || {});
+  return sizes.length > 0 && sizes.every((v) => Array.isArray(v) && v.length === 2 && v.every((n) => Number.isInteger(n) && n > 0 && n < 50));
+}
 
 function debounce(fn, ms) {
   let t;
@@ -88,7 +114,16 @@ function message(text, kind = "ok") {
 
 function buildControls() {
   const dt = $("#det-type");
-  dt.innerHTML = Object.keys(DETECTORS).map((k) => `<option>${k}</option>`).join("");
+  const ps = $("#preset");
+  const byFac = {};
+  PRESETS.forEach((p, i) => (byFac[p.facility] ||= []).push(`<option value="${i}">${p.beamline} · ${p.instrument}</option>`));
+  ps.innerHTML = `<option value="">Free setup (no limits)</option>` +
+    Object.entries(byFac).map(([f, o]) => `<optgroup label="${f}">${o.join("")}</optgroup>`).join("");
+  ps.addEventListener("change", () => {
+    if (ps.value === "") freeSetup();
+    else if (ps.value === "custom") { if (importedPreset) applyPreset(importedPreset, "imported"); }
+    else applyPreset(PRESETS[+ps.value]);
+  });
   const sliders = $("#sliders");
   sliders.innerHTML = SLIDERS.map((s) => `
     <div class="slider" data-key="${s.key}">
@@ -114,7 +149,7 @@ function buildControls() {
     <optgroup label="Calibrants">${X.CALIBRANTS.map((c) => `<option value="cal:${c}">${c}</option>`).join("")}</optgroup>
     <optgroup label="Your sample"><option value="cif">From a CIF file…</option><option value="cell">Unit cell (positions only)</option></optgroup>`;
 
-  dt.addEventListener("change", () => { S.det = dt.value; S.model = Object.keys(DETECTORS[S.det].size)[0]; syncControls(); changed(); });
+  dt.addEventListener("change", () => { S.det = dt.value; S.model = Object.keys(detSpec().size)[0]; syncControls(); changed(); });
   $("#det-model").addEventListener("change", (e) => { S.model = e.target.value; changed(); });
   $("#bs-size").addEventListener("change", (e) => { S.bs = +e.target.value; changed(); });
   $("#wl").addEventListener("change", (e) => {
@@ -136,7 +171,7 @@ function buildControls() {
     $("#r-" + k).addEventListener("change", (e) => { S.res[k] = Math.max(0, +e.target.value || 0); changed(); });
   }
   $("#cif-input").addEventListener("change", (e) => { if (e.target.files[0]) readCif(e.target.files[0]); e.target.value = ""; });
-  $("#btn-reset").addEventListener("click", () => { S = structuredClone(DEFAULTS); selected = null; syncControls(); setReference(); });
+  $("#btn-reset").addEventListener("click", () => { S = { ...structuredClone(DEFAULTS), customDet: S.customDet }; selected = null; syncControls(); setReference(); });
   $("#btn-poni").addEventListener("click", downloadPoni);
   $("#btn-lines").addEventListener("click", downloadLines);
   $("#btn-save").addEventListener("click", () => download("planner-setup.json", JSON.stringify(S, null, 2), "application/json"));
@@ -145,7 +180,15 @@ function buildControls() {
     e.target.value = "";
     if (!f) return;
     try {
-      S = merge(structuredClone(DEFAULTS), JSON.parse(await f.text()));
+      const obj = JSON.parse(await f.text());
+      const xp = presetFromXrdPlanner(obj, Object.keys(allDets()));
+      if (xp) {
+        applyPreset(xp, f.name);
+        message(`Loaded the xrdPlanner settings ${f.name} (${presetId(xp)}).`);
+        if (xp.detMissing) message(`Detector "${xp.detMissing}" is not in the bank: add it with Edit detectors.`, "warn");
+        return;
+      }
+      S = merge(structuredClone(DEFAULTS), obj);
       if (S.ref === "cif" && !cifStruct) S.ref = "none";
       syncControls(); setReference();
       message(`Loaded ${f.name}.`);
@@ -161,17 +204,35 @@ function buildControls() {
 }
 
 function syncControls() {
+  const own = Object.keys(S.customDet);
+  $("#det-type").innerHTML = Object.keys(DETECTORS).filter((k) => !S.customDet[k]).map((k) => `<option>${escapeHtml(k)}</option>`).join("")
+    + (own.length ? `<optgroup label="Your detectors">${own.map((k) => `<option>${escapeHtml(k)}</option>`).join("")}</optgroup>` : "");
   $("#det-type").value = S.det;
-  $("#det-model").innerHTML = Object.keys(DETECTORS[S.det].size).map((k) => `<option>${k}</option>`).join("");
+  $("#det-model").innerHTML = Object.keys(detSpec().size).map((k) => `<option>${escapeHtml(k)}</option>`).join("");
   $("#det-model").value = S.model;
   for (const el of document.querySelectorAll(".slider")) {
     const [num, range] = el.querySelectorAll("input");
+    const lim = S.limits[el.dataset.key];
+    if (lim) { range.min = lim[0]; range.max = lim[1]; range.disabled = lim[0] === lim[1]; }
     num.value = S[el.dataset.key];
     range.value = S[el.dataset.key];
   }
   const bs = $("#bs-size");
-  if (![...bs.options].some((o) => +o.value === S.bs)) bs.add(new Option(String(S.bs), String(S.bs)));
-  bs.value = String([...bs.options].find((o) => +o.value === S.bs).value);
+  const sizes = [...new Set([...S.bsList, ...(S.bs > 0 ? [S.bs] : [])])].sort((a, b) => a - b);
+  bs.innerHTML = `<option value="0">None</option>` + sizes.map((v) => `<option value="${v}">${v}</option>`).join("");
+  bs.value = String(S.bs > 0 ? S.bs : 0);
+  const pi = PRESETS.findIndex((p) => presetId(p) === S.preset);
+  $("#preset").value = pi >= 0 ? String(pi) : "";
+  const ps = $("#preset");
+  [...ps.options].filter((o) => o.value === "custom").forEach((o) => o.remove());
+  if (pi < 0 && S.preset) {
+    ps.add(new Option(S.preset + " (imported)", "custom"));
+    ps.value = "custom";
+  }
+  $("#preset-desc").textContent = S.preset
+    ? "Sliders are limited to what this instrument reaches. Type a value to go past a limit."
+    : "";
+  syncAbsControls();
   $("#unit").value = S.unit;
   $("#overlay").value = S.overlay;
   $("#nlines").value = S.nlines;
@@ -182,6 +243,43 @@ function syncControls() {
   $("#c-cen").value = S.cell.cen;
   $("#r-sensor").value = S.res.sensor;
   for (const k of ["thick", "sample", "div", "bw"]) $("#r-" + k).value = S.res[k];
+}
+
+// ---- beamline presets -------------------------------------------------------------------------
+
+function applyPreset(p, label) {
+  const dets = allDets();
+  if (p.det && dets[p.det]) {
+    S.det = p.det;
+    S.model = dets[p.det].size[p.model] ? p.model : Object.keys(dets[p.det].size)[0];
+  }
+  Object.assign(S, p.set);
+  S.limits = { ...structuredClone(DEFAULTS.limits), ...structuredClone(p.lim) };
+  // keep the starting values inside their ranges
+  for (const [k, [lo, hi]] of Object.entries(S.limits)) {
+    if (lo > hi) S.limits[k] = [hi, lo];
+    if (S[k] < S.limits[k][0] || S[k] > S.limits[k][1]) S.limits[k] = [Math.min(S[k], S.limits[k][0]), Math.max(S[k], S.limits[k][1])];
+  }
+  if (p.bsList && p.bsList.length) S.bsList = p.bsList.slice();
+  if (Number.isFinite(p.pol)) S.pol = p.pol;
+  if (p.sensor && SENSORS[p.sensor]) {
+    S.res.sensor = p.sensor;
+    S.res.thick = p.sensor === "Si" ? 1.0 : p.sensor === "CsI" ? 0.6 : 1.0;
+  }
+  if (p.unit) S.unit = p.unit;
+  S.preset = presetId(p);
+  if (label) importedPreset = p;
+  syncControls();
+  changed();
+}
+
+function freeSetup() {
+  S.preset = "";
+  S.limits = structuredClone(DEFAULTS.limits);
+  for (const [k, [lo, hi]] of Object.entries(S.limits)) if (S[k] < lo || S[k] > hi) S.limits[k] = [Math.min(lo, S[k]), Math.max(hi, S[k])];
+  S.bsList = structuredClone(DEFAULTS.bsList);
+  syncControls();
+  changed();
 }
 
 // ---- reference rings ------------------------------------------------------------------------
@@ -265,7 +363,7 @@ function sensorMu(name, E) {
 
 function resParams() {
   return {
-    pixel: DETECTORS[S.det].pxs,
+    pixel: detSpec().pxs,
     mu: sensorMu(S.res.sensor, S.energy),
     thick: S.res.thick,
     sample: S.res.sample,
@@ -845,7 +943,7 @@ function download(name, text, type = "text/plain") {
 
 function downloadPoni() {
   const p = G.pyfaiPoni(geo, layout);
-  const det = DETECTORS[S.det];
+  const det = detSpec();
   const text = [
     "# Nota: C-Order, 1 refers to the Y axis, 2 to the X axis",
     `# Calibration planned with iZiPowder (${S.det} ${S.model}, ${S.energy} keV) on ${new Date().toISOString().slice(0, 10)}`,
@@ -874,6 +972,248 @@ function downloadLines() {
   download(`rings_${(refStruct.name || "sample").replace(/[^\w.-]+/g, "_")}_${S.energy}keV.csv`, rows.join("\n") + "\n", "text/csv");
 }
 
+// ---- absorption, transmission and fluorescence -------------------------------------------------
+
+function syncAbsControls() {
+  $("#abs-src").value = S.abs.src;
+  $("#abs-formula").value = S.abs.formula;
+  $("#abs-density").value = S.abs.density > 0 ? S.abs.density : "";
+  $("#abs-thick").value = S.abs.thick;
+  $("#abs-pack").value = S.abs.pack;
+  $("#abs-thr").value = S.abs.thr;
+  $("#abs-formula-wrap").hidden = S.abs.src !== "formula";
+}
+
+function bindAbsControls() {
+  $("#abs-src").addEventListener("change", (e) => { S.abs.src = e.target.value; syncAbsControls(); changed(); });
+  $("#abs-formula").addEventListener("change", (e) => { S.abs.formula = e.target.value.trim(); changed(); });
+  $("#abs-density").addEventListener("change", (e) => { S.abs.density = Math.max(0, +e.target.value || 0); changed(); });
+  $("#abs-thick").addEventListener("change", (e) => { S.abs.thick = Math.max(0, +e.target.value || 0); changed(); });
+  $("#abs-pack").addEventListener("change", (e) => { S.abs.pack = Math.max(0, Math.min(1, +e.target.value || 0)); changed(); });
+  $("#abs-thr").addEventListener("change", (e) => { S.abs.thr = Math.max(0, Math.min(100, +e.target.value || 0)); changed(); });
+}
+
+// composition and density of the sample in the absorption section
+function absSample() {
+  if (S.abs.src === "formula") {
+    if (!S.abs.formula) return { err: "Enter a chemical formula, such as Fe2O3, and its density." };
+    let comp;
+    try { comp = A.parseFormula(S.abs.formula); } catch (e) { return { err: e.message }; }
+    if (!(S.abs.density > 0)) return { err: "Enter the density of the material (g/cm³)." , comp };
+    return { comp, density: S.abs.density, name: A.formulaText(comp) };
+  }
+  if (!refStruct || !refStruct.atoms) {
+    return { err: refStruct && refStruct.lines ? "No composition is known for this calibrant: choose Chemical formula." : "Choose a calibrant or a CIF above, or enter a chemical formula." };
+  }
+  const { comp, density } = A.compositionFromStructure(refStruct, X.cellVolume(refStruct.cell));
+  return { comp, density: S.abs.density > 0 ? S.abs.density : density, crystalDensity: density, name: refStruct.name };
+}
+
+function renderAbs() {
+  const info = $("#abs-info");
+  const plot = $("#abs-plot");
+  const smp = absSample();
+  if (smp.err) {
+    info.innerHTML = `<div class="note">${escapeHtml(smp.err)}</div>`;
+    plot.hidden = true;
+    return;
+  }
+  plot.hidden = false;
+  const E = S.energy;
+  const rho = smp.density * S.abs.pack;                 // effective density of the powder
+  const muE = A.muRho(smp.comp, E) * rho / 10;           // 1/mm
+  const t = S.abs.thick;
+  const trans = Math.exp(-muE * t);
+  const thrE = (E * S.abs.thr) / 100;
+  const fl = A.fluorescence(smp.comp, E);
+  const flMax = Math.max(1e-12, ...fl.map((l) => l.weight));
+  const counted = fl.filter((l) => l.E >= thrE && l.weight / flMax > 0.01);
+  // nearest edge below the beam energy
+  const edges = A.edgesOf(smp.comp);
+  const below = edges.filter((e) => e.E <= E).pop();
+  const above = edges.find((e) => e.E > E);
+  const notes = [];
+  if (below && E - below.E < 1.5) notes.push(`The beam is ${(E - below.E).toFixed(2)} keV above the ${below.el} ${below.level} edge (${below.E.toFixed(3)} keV): strong fluorescence and absorption.`);
+  if (above && above.E - E < 0.5) notes.push(`The ${above.el} ${above.level} edge is ${(above.E - E).toFixed(2)} keV above the beam: going lower in energy avoids it, going above makes the sample fluoresce.`);
+  if (counted.length) {
+    const names = [...new Set(counted.slice(0, 6).map((l) => `${l.el} ${l.name}`))].join(", ");
+    notes.push(`Fluorescence above the detector threshold (${thrE.toFixed(1)} keV) will be counted: ${names}.`);
+  }
+  if (muE * t > 3) notes.push(`μt = ${(muE * t).toFixed(1)}: the sample is very absorbing; a thinner sample or a higher energy helps.`);
+  const kvs = [
+    ["Sample", escapeHtml(smp.name)],
+    ["Density used", `${smp.density.toFixed(3)} g/cm³${smp.crystalDensity && !(S.abs.density > 0) ? " (crystal)" : ""} × ${S.abs.pack}`],
+    ["μ/ρ at " + E.toFixed(2) + " keV", `${A.muRho(smp.comp, E).toFixed(3)} cm²/g`],
+    ["μ (powder)", `${muE.toFixed(4)} mm⁻¹`],
+    ["Attenuation length", muE > 0 ? `${fmt(1 / muE, 3)} mm` : "–"],
+    ["μR (capillary)", (muE * t / 2).toFixed(3)],
+    ["Transmission through " + t + " mm", (100 * trans).toFixed(1) + " %"],
+  ];
+  info.innerHTML = kvs.map(([k, v]) => `<div class="kv"><span>${k}</span><b>${v}</b></div>`).join("")
+    + notes.map((n) => `<div class="note">${escapeHtml(n)}</div>`).join("");
+  if (!window.Plotly) return;
+
+  const emax = Math.min(200, Math.max(40, E * 1.6));
+  const xs = [], ys = [];
+  const edgeE = edges.map((e) => e.E);
+  const grid = [];
+  for (let i = 0; i <= 700; i++) grid.push(1 + ((emax - 1) * i) / 700);
+  for (const e of edgeE) if (e < emax) grid.push(e * 0.99999, e * 1.00001);
+  grid.sort((a, b) => a - b);
+  for (const x of grid) {
+    xs.push(x);
+    ys.push(100 * Math.exp(-(A.muRho(smp.comp, x) * rho / 10) * t));
+  }
+  const text = css("--text"), line = css("--line"), accent = css("--accent"), warn = css("--warn"), err = css("--err");
+  const flShown = fl.filter((l) => l.weight / flMax > 0.005 && l.E < emax);
+  const shapes = [
+    { type: "rect", xref: "x", yref: "paper", x0: 0, x1: thrE, y0: 0, y1: 1, fillcolor: line, opacity: 0.35, line: { width: 0 } },
+    { type: "line", xref: "x", yref: "paper", x0: E, x1: E, y0: 0, y1: 1, line: { color: err, width: 2 } },
+  ];
+  const traces = [
+    { x: xs, y: ys, mode: "lines", line: { color: accent, width: 1.6 }, name: "Transmission", hovertemplate: "%{x:.2f} keV: %{y:.1f} %<extra></extra>" },
+    {
+      x: flShown.flatMap((l) => [l.E, l.E, null]),
+      y: flShown.flatMap((l) => [0, 100 * l.weight / flMax, null]),
+      yaxis: "y2", mode: "lines", line: { color: warn, width: 2 }, name: "Fluorescence", hoverinfo: "skip",
+    },
+    {
+      x: flShown.map((l) => l.E), y: flShown.map((l) => 100 * l.weight / flMax), yaxis: "y2", mode: "markers",
+      marker: { color: warn, size: 5 }, text: flShown.map((l) => `${l.el} ${l.name} ${l.E.toFixed(3)} keV`),
+      hovertemplate: "%{text}<br>relative %{y:.0f}<extra></extra>", showlegend: false,
+    },
+  ];
+  Plotly.react(plot, traces, {
+    margin: { l: 52, r: 52, t: 30, b: 40 },
+    paper_bgcolor: "rgba(0,0,0,0)", plot_bgcolor: "rgba(0,0,0,0)",
+    font: { color: text, size: 12 },
+    xaxis: { title: { text: "Energy (keV)" }, gridcolor: line, zeroline: false, range: [1, emax] },
+    yaxis: { title: { text: `Transmission, ${t} mm (%)` }, gridcolor: line, zeroline: false, range: [0, 102] },
+    yaxis2: { title: { text: "Fluorescence (relative)" }, overlaying: "y", side: "right", range: [0, 105], showgrid: false, zeroline: false },
+    legend: { orientation: "h", x: 1, xanchor: "right", y: 1.02, yanchor: "bottom" },
+    shapes,
+    annotations: [
+      { x: E, y: 1, xref: "x", yref: "paper", text: `beam ${E} keV`, showarrow: false, xanchor: "left", yanchor: "top", font: { color: err, size: 11 } },
+      { x: thrE / 2, y: 1, xref: "x", yref: "paper", text: "below threshold", showarrow: false, yanchor: "top", font: { size: 11, color: css("--muted") } },
+    ],
+  }, { displaylogo: false, responsive: true });
+}
+
+// ---- detector editor ------------------------------------------------------------------------------
+
+const dlgDet = $("#dlg-det");
+
+function openDetEditor() {
+  const base = $("#de-base");
+  const names = Object.keys(allDets());
+  base.innerHTML = `<option value="">Empty</option>` + names.map((n) => `<option>${escapeHtml(n)}</option>`).join("");
+  base.value = S.det;
+  fillDetEditor(detSpec(), S.customDet[S.det] ? S.det : `${S.det} (mine)`);
+  dlgDet.showModal();
+}
+
+function fillDetEditor(d, name) {
+  d = d || { pxs: 0.1, hmp: 1000, vmp: 1000, hgp: 0, vgp: 0, cbh: 0, size: { "1": [1, 1] } };
+  $("#de-name").value = name;
+  $("#de-pxs").value = +(d.pxs * 1000).toFixed(3);
+  for (const k of ["hmp", "vmp", "hgp", "vgp", "cbh"]) $("#de-" + k).value = d[k] || 0;
+  const tb = $("#de-models");
+  tb.innerHTML = "";
+  for (const [m, [h, v]] of Object.entries(d.size)) addModelRow(m, h, v);
+  $("#de-msg").textContent = "";
+  $("#de-delete").disabled = !S.customDet[name];
+}
+
+function addModelRow(m = "", h = 1, v = 1) {
+  const tr = document.createElement("tr");
+  tr.innerHTML = `<td><input type="text" class="m" placeholder="Model" value="${escapeHtml(m)}"></td>
+    <td><input type="number" class="h" min="1" max="49" step="1" value="${h}"></td><td class="x">×</td>
+    <td><input type="number" class="v" min="1" max="49" step="1" value="${v}"></td>
+    <td><button type="button" class="link rm" aria-label="Remove model">✕</button></td>`;
+  tr.querySelector(".rm").addEventListener("click", () => tr.remove());
+  $("#de-models").append(tr);
+}
+
+function readDetEditor() {
+  const name = $("#de-name").value.trim();
+  if (!name) throw new Error("Give the detector a name.");
+  if (DETECTORS[name]) throw new Error(`"${name}" is a built-in detector: choose another name.`);
+  const spec = {
+    pxs: +$("#de-pxs").value / 1000,
+    hmp: Math.round(+$("#de-hmp").value), vmp: Math.round(+$("#de-vmp").value),
+    hgp: Math.round(+$("#de-hgp").value || 0), vgp: Math.round(+$("#de-vgp").value || 0), cbh: Math.round(+$("#de-cbh").value || 0),
+    size: {},
+  };
+  for (const tr of $("#de-models").querySelectorAll("tr")) {
+    const m = tr.querySelector(".m").value.trim();
+    if (!m) continue;
+    spec.size[m] = [Math.round(+tr.querySelector(".h").value), Math.round(+tr.querySelector(".v").value)];
+  }
+  if (!Object.keys(spec.size).length) throw new Error("Add at least one model.");
+  if (!validSpec(spec)) throw new Error("Check the numbers: sizes must be positive and models need 1 to 49 modules each way.");
+  return { name, spec };
+}
+
+function bindDetEditor() {
+  $("#btn-det-editor").addEventListener("click", openDetEditor);
+  $("#de-base").addEventListener("change", (e) => {
+    const n = e.target.value;
+    fillDetEditor(n ? allDets()[n] : null, n ? (S.customDet[n] ? n : `${n} (mine)`) : "My detector");
+  });
+  $("#de-add-model").addEventListener("click", () => addModelRow("", 1, 1));
+  $("#de-save").addEventListener("click", () => {
+    try {
+      const { name, spec } = readDetEditor();
+      S.customDet = { ...S.customDet, [name]: spec };
+      S.det = name;
+      if (!spec.size[S.model]) S.model = Object.keys(spec.size)[0];
+      syncControls();
+      changed();
+      $("#de-msg").textContent = `Saved "${name}" and switched to it.`;
+      $("#de-delete").disabled = false;
+    } catch (err) { $("#de-msg").textContent = err.message; }
+  });
+  $("#de-delete").addEventListener("click", () => {
+    const name = $("#de-name").value.trim();
+    if (!S.customDet[name]) return;
+    const rest = { ...S.customDet };
+    delete rest[name];
+    S.customDet = rest;
+    if (S.det === name) { S.det = DEFAULTS.det; S.model = DEFAULTS.model; }
+    syncControls();
+    changed();
+    $("#de-msg").textContent = `Deleted "${name}".`;
+    $("#de-delete").disabled = true;
+  });
+  $("#de-export").addEventListener("click", () => {
+    if (!Object.keys(S.customDet).length) { $("#de-msg").textContent = "You have no detectors of your own yet."; return; }
+    download("detector_db.json", JSON.stringify(S.customDet, null, 4), "application/json");
+  });
+  $("#de-import").addEventListener("change", async (e) => {
+    const f = e.target.files[0];
+    e.target.value = "";
+    if (!f) return;
+    try {
+      const obj = JSON.parse(await f.text());
+      const added = [], skipped = [];
+      const mine = { ...S.customDet };
+      for (const [name, d] of Object.entries(obj || {})) {
+        const spec = d && { pxs: +d.pxs, hmp: +d.hmp, vmp: +d.vmp, hgp: +d.hgp || 0, vgp: +d.vgp || 0, cbh: +d.cbh || 0,
+          size: Object.fromEntries(Object.entries(d.size || {}).map(([m, v]) => [m, Array.isArray(v) ? v.map(Number) : v])) };
+        // built-in names with identical specs need no copy
+        if (DETECTORS[name] && JSON.stringify(DETECTORS[name]) === JSON.stringify(spec)) continue;
+        const key = DETECTORS[name] ? `${name} (imported)` : name;
+        if (validSpec(spec)) { mine[key] = spec; added.push(key); } else skipped.push(name);
+      }
+      S.customDet = mine;
+      syncControls();
+      changed();
+      $("#de-msg").textContent = (added.length ? `Imported ${added.join(", ")}.` : "Nothing new to import.")
+        + (skipped.length ? ` Skipped (unreadable): ${skipped.join(", ")}.` : "");
+    } catch (err) { $("#de-msg").textContent = `Could not read ${f.name}: ${err.message}`; }
+  });
+}
+
 // ---- update loop -------------------------------------------------------------------------------
 
 let frame = 0;
@@ -883,7 +1223,7 @@ function changed() {
 }
 
 function render() {
-  const spec = DETECTORS[S.det];
+  const spec = detSpec();
   layout = G.detectorLayout(spec, spec.size[S.model]);
   geo = G.makeGeometry({ energy: S.energy, dist: S.dist, rota: S.rota, tilt: S.tilt, xoff: S.xoff, yoff: S.yoff });
   cov = G.coverage(geo, layout);
@@ -897,13 +1237,17 @@ function render() {
   renderRefInfo();
   renderResInfo();
   renderPxrdDebounced();
+  renderAbsDebounced();
 }
 const renderPxrdDebounced = debounce(renderPxrd, 120);
+const renderAbsDebounced = debounce(() => renderAbs(), 150);
 
 new ResizeObserver(() => changed()).observe($("#canvas-wrap"));
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { overlayImg = null; changed(); });
-window.addEventListener("load", () => renderPxrd());
+window.addEventListener("load", () => { renderPxrd(); renderAbs(); });
 
 buildControls();
+bindAbsControls();
+bindDetEditor();
 syncControls();
 setReference();

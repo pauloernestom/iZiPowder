@@ -30,11 +30,13 @@
     <!-- setup -->
     <section class="panel pl-setup">
       <div class="panel-head"><h2>Setup</h2><button id="btn-reset" class="link">Reset</button></div>
+      <label class="field"><span>Beamline preset</span><select id="preset"></select></label>
+      <p id="preset-desc" class="hint"></p>
       <div class="pair">
         <label class="field"><span>Detector</span><select id="det-type"></select></label>
         <label class="field"><span>Model</span><select id="det-model"></select></label>
       </div>
-      <p id="det-desc" class="hint"></p>
+      <p class="hint"><span id="det-desc"></span> · <button id="btn-det-editor" class="link">Edit detectors…</button></p>
       <div id="sliders"></div>
       <div class="pair">
         <label class="field"><span>Beamstop ⌀ (mm)</span>
@@ -78,6 +80,21 @@
       <div id="pxrd-wrap" hidden>
         <div class="panel-head sub"><h2>Powder pattern</h2><span id="pxrd-note" class="hint"></span></div>
         <div id="pxrd" class="pxrd"></div>
+      </div>
+      <div id="abs-wrap">
+        <div class="panel-head sub"><h2>Absorption, transmission and fluorescence</h2><span class="hint">Estimates from tabulated cross sections</span></div>
+        <div class="abs-controls">
+          <label class="field"><span>Sample</span>
+            <select id="abs-src"><option value="ref">Reference sample</option><option value="formula">Chemical formula</option></select>
+          </label>
+          <label class="field" id="abs-formula-wrap"><span>Formula</span><input id="abs-formula" type="text" placeholder="Fe2O3" spellcheck="false"></label>
+          <label class="field"><span>Density (g/cm³)</span><input id="abs-density" type="number" step="any" min="0" placeholder="auto"></label>
+          <label class="field"><span>Thickness / capillary ⌀ (mm)</span><input id="abs-thick" type="number" step="any" min="0"></label>
+          <label class="field"><span>Packing fraction</span><input id="abs-pack" type="number" step="0.05" min="0" max="1"></label>
+          <label class="field"><span>Detector threshold (% of E)</span><input id="abs-thr" type="number" step="1" min="0" max="100"></label>
+        </div>
+        <div id="abs-info" class="abs-info"></div>
+        <div id="abs-plot" class="pxrd"></div>
       </div>
     </section>
 
@@ -125,12 +142,46 @@
         <button id="btn-poni">Download pyFAI .poni</button>
         <button id="btn-lines" disabled>Download ring list (.csv)</button>
         <button id="btn-save">Save setup (.json)</button>
-        <label class="btn-file">Load setup (.json)<input id="load-input" type="file" accept=".json"></label>
+        <label class="btn-file">Load setup or xrdPlanner settings (.json)<input id="load-input" type="file" accept=".json"></label>
         <button id="btn-link">Copy link to this setup</button>
       </div>
       <div id="messages" class="messages"></div>
     </section>
   </main>
+
+  <dialog id="dlg-det">
+    <form method="dialog" class="dlg-head">
+      <h2>Detector editor</h2>
+      <button class="ghost" aria-label="Close">Close</button>
+    </form>
+    <div class="dlg-body">
+      <p class="hint">Define the detector you collect your data with. Your detectors are kept in this browser and saved with the setup. Sizes are given in pixels, so gaps and the central hole follow the pixel size.</p>
+      <div class="pair">
+        <label class="field"><span>Start from</span><select id="de-base"></select></label>
+        <label class="field"><span>Name</span><input id="de-name" type="text" spellcheck="false"></label>
+      </div>
+      <div class="trio">
+        <label class="field"><span>Pixel size (µm)</span><input id="de-pxs" type="number" step="any" min="1"></label>
+        <label class="field"><span>Module width (px)</span><input id="de-hmp" type="number" step="1" min="1"></label>
+        <label class="field"><span>Module height (px)</span><input id="de-vmp" type="number" step="1" min="1"></label>
+        <label class="field"><span>Gap across (px)</span><input id="de-hgp" type="number" step="1" min="0"></label>
+        <label class="field"><span>Gap down (px)</span><input id="de-vgp" type="number" step="1" min="0"></label>
+        <label class="field"><span>Central hole (px)</span><input id="de-cbh" type="number" step="1" min="0"></label>
+      </div>
+      <div class="field"><span>Models (modules across × down)</span>
+        <table class="de-models"><tbody id="de-models"></tbody></table>
+        <button id="de-add-model" type="button" class="link">+ Add a model</button>
+      </div>
+      <p id="de-msg" class="hint"></p>
+      <div class="de-buttons">
+        <button id="de-save" type="button" class="primary">Save and use</button>
+        <button id="de-delete" type="button">Delete this detector</button>
+        <label class="btn-file">Import detector bank (.json)<input id="de-import" type="file" accept=".json"></label>
+        <button id="de-export" type="button">Export my detectors</button>
+      </div>
+    </div>
+  </dialog>
+
 
   <footer class="foot">
     The planner is an independent JavaScript implementation of the ideas in

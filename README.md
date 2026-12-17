@@ -56,10 +56,19 @@ planner helps your work.
   divergence and bandwidth in quadrature, after
   [Chernyshov et al., Acta Cryst. A77 (2021)](https://doi.org/10.1107/S2053273321007506), with a Caglioti U, V, W fit.
 * Simulated 1D powder pattern with those peak widths, with the part covered by the detector shaded.
+* Absorption, transmission and fluorescence of the sample (from the CIF or calibrant, or a chemical
+  formula and density): μ, attenuation length, μR, transmission versus energy, nearby absorption edges,
+  and the fluorescence lines the beam excites, flagged when they lie above the detector's energy threshold.
+* Beamline presets (DanMAX, NanoMAX, ID13, ID15A, P02.1, P21.1, from xrdPlanner's settings files) that set the
+  detector and starting geometry and limit the sliders to what the instrument reaches. xrdPlanner settings
+  files (`.json`) can be loaded directly.
+* A detector editor for your own detectors (pixel size, module size, gaps, central hole, models), kept in the
+  browser and saved with the setup; xrdPlanner `detector_db.json` files can be imported and exported.
 * Downloads: a pyFAI `.poni` file (checked against pyFAI 2026.9), the ring list as CSV, and the setup as JSON; a shareable link.
 
-Scattering factors (Waasmaier-Kirfel) and absorption data (Elam) come from
-[XrayDB](https://github.com/xraypy/XrayDB) (MIT), in `planner/xdata.js`.
+Scattering factors (Waasmaier-Kirfel), cross sections (Elam), edges, fluorescence yields and
+emission lines come from [XrayDB](https://github.com/xraypy/XrayDB) (MIT), in `planner/xdata.js`
+and `planner/absdata.js`.
 
 ## Run it locally
 
