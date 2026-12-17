@@ -102,6 +102,13 @@ def inspect(file_id: str, data, filename: str, fmt: str = "", options_json: str 
     """Read a file, cache it under ``file_id`` and return its description as JSON."""
     raw = _bytes(data)
     _sources[file_id] = (raw, filename)
+    try:  # gzip-compressed input (e.g. scan.ras.gz), as xrdconv.read does
+        from xrdconv.base import gunzip
+        raw, filename = gunzip(raw, filename)
+    except ImportError:  # xrdconv < 0.2
+        pass
+    except Exception as e:
+        return json.dumps({"error": f"{type(e).__name__}: {e}"})
     opts = json.loads(options_json or "{}")
     bio = io.BytesIO(raw)
     bio.name = filename
@@ -128,6 +135,8 @@ def _outputs(file_id: str, to_fmt: str, scans: str, header: bool):
     _raw, filename = _sources[file_id]
     handler = registry.for_writing(to_fmt)
     ext = handler.extensions[0]
+    if filename.lower().endswith(".gz"):
+        filename = filename[:-3]
     stem = PurePath(filename).stem or "pattern"
     opts = {}
     if handler.name in ("xy", "xye", "csv"):

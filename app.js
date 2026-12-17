@@ -8,7 +8,7 @@ const pending = new Map();
 let nextId = 1;
 worker.onmessage = (ev) => {
   const m = ev.data;
-  if (m.status) return setRuntime("loading", m.status);
+  if (m.status) return setRuntime(m.status === "Ready" ? "ready" : "loading", m.status);
   const p = pending.get(m.id);
   if (!p) return;
   pending.delete(m.id);

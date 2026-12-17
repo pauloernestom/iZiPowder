@@ -5,12 +5,17 @@
 import { PYODIDE_URL, XRDCONV_REQUIREMENT, XRDCONV_FALLBACK_WHEEL } from "./config.js";
 
 let bridge = null;
+let pyodideRef = null;
+let h5pyLoaded = false;
+const HDF5_MAGIC = [0x89, 0x48, 0x44, 0x46, 0x0d, 0x0a, 0x1a, 0x0a];
+const isHDF5 = (b) => b && b.length > 8 && HDF5_MAGIC.every((v, i) => b[i] === v);
 
 async function boot() {
   const status = (s) => postMessage({ status: s });
   status("Loading Python runtime…");
   const { loadPyodide } = await import(PYODIDE_URL + "pyodide.mjs");
   const pyodide = await loadPyodide({ indexURL: PYODIDE_URL });
+  pyodideRef = pyodide;
 
   status("Installing numpy and xrdconv…");
   await pyodide.loadPackage("micropip");
@@ -39,6 +44,13 @@ const commands = {
   },
   async inspect({ fileId, bytes, filename, format, options }) {
     await ready;
+    // NeXus/HDF5 needs h5py, loaded only when such a file shows up
+    if (isHDF5(bytes) && !h5pyLoaded) {
+      postMessage({ status: "Loading HDF5 support…" });
+      await pyodideRef.loadPackage("h5py");
+      h5pyLoaded = true;
+      postMessage({ status: "Ready" });
+    }
     return JSON.parse(bridge.inspect(fileId, bytes, filename, format || "", JSON.stringify(options || {})));
   },
   async forget({ fileId }) {

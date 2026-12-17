@@ -4,7 +4,7 @@ A graphical, in-browser converter for X-ray powder diffraction files, built on
 the [xrdconv](https://pypi.org/project/xrdconv/) Python library.
 
 Drop one or many diffraction files on the page to see each pattern, its
-wavelength, scans and metadata, then convert them to any of the 22 writable
+wavelength, scans and metadata, then convert them to any of the 24 writable
 formats. A single file downloads directly; several files download as a zip.
 
 ![iZiPowder](docs/screenshot.jpg)
@@ -15,10 +15,11 @@ worker, so files are never uploaded anywhere and no server code is needed.
 
 ## Formats
 
-Reads 24 formats and writes 22, the same as xrdconv: Bruker RAW (v1 to v4),
-BRML and UXD, PANalytical XRDML, Philips RD, SD and UDF, Rigaku RAS, RASX and
-ASC, GSAS STD, ESD and FXYE, powder CIF, MDI Jade, Sietronics CPI, Riet7,
-DBWS, XDD, Fit2D CHI, PSI DMC, and XY / XYE / CSV text. Click
+Reads 28 formats and writes 24, the same as xrdconv: Bruker RAW (v1 to v4),
+BRML and UXD, PANalytical XRDML, Shimadzu RAW, Philips RD, SD and UDF, Rigaku
+RAS, RASX and ASC, GSAS STD, ESD and FXYE, powder CIF, MDI Jade, Sietronics
+CPI, Riet7, DBWS, XDD, Fit2D CHI, PSI DMC, XPowder PLV, Excel (.xlsx),
+NeXus/HDF5, and XY / XYE / CSV text. Gzip-compressed files (`.gz`) open too. Click
 **Supported formats** in the app for the full table.
 
 ## Features
