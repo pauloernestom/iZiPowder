@@ -92,3 +92,16 @@ input.num { width: 58px !important; }
 .de-models td.x { color: var(--muted); width: 14px; text-align: center; }
 .de-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
 .de-buttons .btn-file { margin: 0; }
+
+/* zoom */
+.zoom-rect { position: absolute; border: 1.5px dashed var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); pointer-events: none; }
+.zoom-bar {
+  position: absolute; left: 8px; bottom: 8px; display: flex; align-items: center; gap: 4px;
+  background: color-mix(in srgb, var(--panel) 88%, transparent); border: 1px solid var(--line);
+  border-radius: 8px; padding: 3px; font-size: 12px;
+}
+.zoom-bar button { padding: 2px 9px; font-size: 14px; line-height: 1.4; border-radius: 6px; }
+.zoom-bar #zoom-fit { font-size: 12px; }
+.zoom-bar #zoom-level { color: var(--muted); padding: 0 4px; font-variant-numeric: tabular-nums; }
+.zoom-bar #zoom-level:empty { display: none; }
+.zoom-help { width: 20px; height: 20px; display: grid; place-items: center; border-radius: 50%; color: var(--muted); border: 1px solid var(--line); cursor: help; margin-right: 2px; }

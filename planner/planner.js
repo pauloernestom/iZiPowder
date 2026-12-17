@@ -400,15 +400,59 @@ function fitCanvas() {
   const margin = 0.06;
   const vw = layout.width * (1 + 2 * margin), vh = layout.height * (1 + 2 * margin);
   const maxH = Math.max(320, window.innerHeight * 0.68);
-  let scale = cssW / vw;
-  if (vh * scale > maxH) scale = maxH / vh;
-  const cssH = Math.round(vh * scale);
+  let base = cssW / vw;
+  if (vh * base > maxH) base = maxH / vh;
+  const cssH = Math.round(vh * base);
   const dpr = window.devicePixelRatio || 1;
   canvas.style.height = cssH + "px";
   canvas.width = Math.round(cssW * dpr);
   canvas.height = Math.round(cssH * dpr);
-  view = { scale, cssW, cssH, dpr, ox: cssW / 2, oy: cssH / 2 };
+  // zoom: centre (mm on the face) and magnification over the full view
+  const layoutKey = `${S.det}|${S.model}`;
+  if (zoom.key !== layoutKey) zoom = { cu: 0, cw: 0, f: 1, key: layoutKey };
+  clampZoom(base, cssW, cssH);
+  const scale = base * zoom.f;
+  view = { base, scale, cssW, cssH, dpr, ox: cssW / 2 - zoom.cu * scale, oy: cssH / 2 + zoom.cw * scale };
+  view.win = { u0: -cssW / 2 / scale + zoom.cu, u1: cssW / 2 / scale + zoom.cu, w0: zoom.cw - cssH / 2 / scale, w1: zoom.cw + cssH / 2 / scale };
+  $("#zoom-level").textContent = zoom.f > 1.001 ? `×${zoom.f < 10 ? zoom.f.toFixed(1) : Math.round(zoom.f)}` : "";
+  $("#zoom-fit").disabled = zoom.f <= 1.001;
 }
+
+// ---- zoom and pan --------------------------------------------------------------------------------
+
+let zoom = { cu: 0, cw: 0, f: 1, key: "" };
+const ZOOM_MAX = 400;
+
+// keep the zoom inside sensible limits and the view over the detector
+function clampZoom(base, cssW, cssH) {
+  zoom.f = Math.max(1, Math.min(ZOOM_MAX, zoom.f));
+  if (zoom.f <= 1.0001) { zoom.cu = 0; zoom.cw = 0; zoom.f = 1; return; }
+  const scale = base * zoom.f;
+  const hu = Math.max(0, layout.width * 0.56 - cssW / 2 / scale), hw = Math.max(0, layout.height * 0.56 - cssH / 2 / scale);
+  zoom.cu = Math.max(-hu, Math.min(hu, zoom.cu));
+  zoom.cw = Math.max(-hw, Math.min(hw, zoom.cw));
+}
+
+// zoom by a factor, keeping the face point under (x, y) in place
+function zoomAt(factor, x = view.cssW / 2, y = view.cssH / 2) {
+  const [u, w] = toMm(x, y);
+  zoom.f = Math.max(1, Math.min(ZOOM_MAX, zoom.f * factor));
+  const scale = view.base * zoom.f;
+  zoom.cu = u - (x - view.cssW / 2) / scale;
+  zoom.cw = w + (y - view.cssH / 2) / scale;
+  render();
+}
+
+function zoomToRect(x0, y0, x1, y1) {
+  const [ua, wa] = toMm(Math.min(x0, x1), Math.min(y0, y1));
+  const [ub, wb] = toMm(Math.max(x0, x1), Math.max(y0, y1));
+  zoom.cu = (ua + ub) / 2;
+  zoom.cw = (wa + wb) / 2;
+  zoom.f = Math.min(ZOOM_MAX, Math.min(view.cssW / ((ub - ua) * view.base), view.cssH / ((wa - wb) * view.base)));
+  render();
+}
+
+function zoomFit() { zoom.f = 1; zoom.cu = 0; zoom.cw = 0; render(); }
 
 const toPx = (u, w) => [view.ox + u * view.scale, view.oy - w * view.scale];
 const toMm = (x, y) => [(x - view.ox) / view.scale, (view.oy - y) / view.scale];
@@ -438,6 +482,7 @@ function draw() {
   // overlay map
   if (S.overlay !== "none") {
     const img = overlayImage();
+    const [ix, iy] = toPx(img.b.u0, img.b.w1);
     c.save();
     // only where there is sensor: modules, not the gaps between them
     c.beginPath();
@@ -448,7 +493,7 @@ function draw() {
     c.clip();
     c.globalAlpha = 0.78;
     c.imageSmoothingEnabled = true;
-    c.drawImage(img.canvas, x0, y0, dw, dh);
+    c.drawImage(img.canvas, ix, iy, (img.b.u1 - img.b.u0) * view.scale, (img.b.w1 - img.b.w0) * view.scale);
     c.restore();
   }
 
@@ -543,7 +588,7 @@ function roundRect(c, x, y, w, h, r) {
 }
 
 function strokeConic(tth) {
-  const { segs } = G.conic(geo, tth, layout, 540);
+  const { segs } = G.conic(geo, tth, layout, Math.round(540 * Math.min(16, Math.sqrt(zoom.f) * 2)));
   for (const s of segs) {
     ctx.beginPath();
     s.forEach(([u, w], i) => { const [x, y] = toPx(u, w); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
@@ -554,10 +599,13 @@ function strokeConic(tth) {
 
 // label at the top-most point of the ring that lies on the detector
 function labelPoint(segs) {
-  const W = layout.width / 2, H = layout.height / 2;
+  const W = layout.width / 2, H = layout.height / 2, win = view.win;
+  const mu = 30 / view.scale, mw = 12 / view.scale; // keep labels clear of the edges (px -> mm)
+  const u0 = Math.max(-W * 0.97, win.u0 + mu), u1 = Math.min(W * 0.97, win.u1 - mu);
+  const w0 = Math.max(-H * 0.96, win.w0 + mw), w1 = Math.min(H * 0.96, win.w1 - mw);
   let best = null;
   for (const s of segs) for (const [u, w] of s) {
-    if (Math.abs(u) > W * 0.97 || Math.abs(w) > H * 0.96) continue;
+    if (u < u0 || u > u1 || w < w0 || w > w1) continue;
     if (!best || w > best.w) best = { u, w };
   }
   if (!best) return null;
@@ -627,17 +675,23 @@ function gridRings() {
 
 function overlayImage() {
   const res = resParams();
-  const key = JSON.stringify([S.overlay, S.pol, S.energy, S.dist, S.rota, S.tilt, S.xoff, S.yoff, S.det, S.model, res]);
+  // the part of the detector in view; the colour scale spans what is visible
+  const W = layout.width / 2, H = layout.height / 2, win = view.win;
+  const b = { u0: Math.max(-W, win.u0), u1: Math.min(W, win.u1), w0: Math.max(-H, win.w0), w1: Math.min(H, win.w1) };
+  if (!(b.u1 > b.u0 && b.w1 > b.w0)) { b.u0 = -W; b.u1 = W; b.w0 = -H; b.w1 = H; }
+  const key = JSON.stringify([S.overlay, S.pol, S.energy, S.dist, S.rota, S.tilt, S.xoff, S.yoff, S.det, S.model, res,
+    [b.u0, b.u1, b.w0, b.w1].map((x) => x.toFixed(3))]);
   if (overlayImg && key === overlayKey) return overlayImg;
   const N = 220;
-  const nx = layout.width >= layout.height ? N : Math.max(8, Math.round((N * layout.width) / layout.height));
-  const ny = layout.width >= layout.height ? Math.max(8, Math.round((N * layout.height) / layout.width)) : N;
+  const bw = b.u1 - b.u0, bh = b.w1 - b.w0;
+  const nx = bw >= bh ? N : Math.max(8, Math.round((N * bw) / bh));
+  const ny = bw >= bh ? Math.max(8, Math.round((N * bh) / bw)) : N;
   const vals = new Float64Array(nx * ny);
   let lo = Infinity, hi = -Infinity;
   for (let j = 0; j < ny; j++) {
-    const w = layout.height / 2 - ((j + 0.5) / ny) * layout.height;
+    const w = b.w1 - ((j + 0.5) / ny) * bh;
     for (let i = 0; i < nx; i++) {
-      const u = -layout.width / 2 + ((i + 0.5) / nx) * layout.width;
+      const u = b.u0 + ((i + 0.5) / nx) * bw;
       let v;
       if (S.overlay === "fwhm") v = G.fwhmAt(geo, res, u, w).total / DEG;
       else {
@@ -661,7 +715,7 @@ function overlayImage() {
     im.data.set([r, gg, b, 255], k * 4);
   }
   g.putImageData(im, 0, 0);
-  overlayImg = { canvas: cv, lo, hi };
+  overlayImg = { canvas: cv, lo, hi, b };
   overlayKey = key;
   return overlayImg;
 }
@@ -714,8 +768,65 @@ canvas.addEventListener("mousemove", (ev) => {
 });
 canvas.addEventListener("mouseleave", () => { $("#hover").hidden = true; });
 
+let drag = null;       // {x, y, pan, moved, cu, cw}
+let justDragged = false;
+canvas.addEventListener("mousedown", (ev) => {
+  if (ev.button !== 0 || !view) return;
+  const p = pointerInfo(ev);
+  drag = { x: p.x, y: p.y, pan: ev.shiftKey || ev.button === 1, moved: false, cu: zoom.cu, cw: zoom.cw };
+  ev.preventDefault();
+});
+window.addEventListener("mousemove", (ev) => {
+  if (!drag) return;
+  const r = canvas.getBoundingClientRect();
+  const x = Math.max(0, Math.min(view.cssW, ev.clientX - r.left)), y = Math.max(0, Math.min(view.cssH, ev.clientY - r.top));
+  if (!drag.moved && Math.hypot(x - drag.x, y - drag.y) < 5) return;
+  drag.moved = true;
+  if (drag.pan) {
+    zoom.cu = drag.cu - (x - drag.x) / view.scale;
+    zoom.cw = drag.cw + (y - drag.y) / view.scale;
+    if (!frame) frame = requestAnimationFrame(() => { frame = 0; render(); });
+    return;
+  }
+  const sel = $("#zoom-rect");
+  sel.hidden = false;
+  Object.assign(sel.style, { left: Math.min(x, drag.x) + "px", top: Math.min(y, drag.y) + "px", width: Math.abs(x - drag.x) + "px", height: Math.abs(y - drag.y) + "px" });
+  drag.x1 = x; drag.y1 = y;
+});
+window.addEventListener("mouseup", () => {
+  if (!drag) return;
+  const d = drag;
+  drag = null;
+  $("#zoom-rect").hidden = true;
+  if (!d.moved) return;
+  justDragged = true;
+  setTimeout(() => { justDragged = false; }, 0);
+  if (!d.pan && Math.abs(d.x1 - d.x) > 6 && Math.abs(d.y1 - d.y) > 6) zoomToRect(d.x, d.y, d.x1, d.y1);
+});
+canvas.addEventListener("wheel", (ev) => {
+  // ctrl + wheel (and trackpad pinch) zooms; plain wheel scrolls the page
+  if (!ev.ctrlKey && !ev.metaKey) return;
+  ev.preventDefault();
+  const p = pointerInfo(ev);
+  zoomAt(Math.exp(-ev.deltaY * 0.0025), p.x, p.y);
+}, { passive: false });
+canvas.addEventListener("dblclick", (ev) => {
+  const p = pointerInfo(ev);
+  if (ev.shiftKey || ev.altKey) zoomAt(0.5, p.x, p.y);
+  else zoomAt(2, p.x, p.y);
+});
+$("#zoom-in").addEventListener("click", () => zoomAt(2));
+$("#zoom-out").addEventListener("click", () => zoomAt(0.5));
+$("#zoom-fit").addEventListener("click", zoomFit);
+window.addEventListener("keydown", (ev) => {
+  if (ev.target.closest("input, select, textarea, dialog")) return;
+  if (ev.key === "+" || ev.key === "=") zoomAt(1.5);
+  else if (ev.key === "-") zoomAt(1 / 1.5);
+  else if (ev.key === "0") zoomFit();
+});
+
 canvas.addEventListener("click", (ev) => {
-  if (!visibleLines.length) return;
+  if (justDragged || !visibleLines.length) return;
   const { u, w } = pointerInfo(ev);
   const t = G.tthAt(geo, u, w);
   const g = Math.hypot(G.tthAt(geo, u + 0.05, w) - G.tthAt(geo, u - 0.05, w), G.tthAt(geo, u, w + 0.05) - G.tthAt(geo, u, w - 0.05)) / 0.1;

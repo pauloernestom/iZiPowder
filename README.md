@@ -47,6 +47,7 @@ planner helps your work.
 
 * Detector bank (PILATUS3/4, EIGER2, MPCCD, Rayonix, PHOTON, Perkin-Elmer, Varex, CITIUS) drawn module by module.
 * Energy (or wavelength), distance, rotation, tilt, vertical and horizontal offset, beamstop size and distance.
+* Zoom into any part of the detector: drag a box, Shift + drag to pan, double-click, Ctrl + wheel or pinch, or the + / − / Fit buttons.
 * Rings of constant 2θ, d, q or sinθ/λ, the highest angle and best d-spacing reached, the angle up to which rings are complete, beam centre and PONI.
 * Reference rings for calibrants (LaB6, CeO2, Si, Al2O3, Cr2O3, ZnO, NaCl, Ni, Cu, Al, Au, silver behenate),
   for any unit cell and lattice centring, or from a CIF file with intensities

@@ -74,6 +74,14 @@
         <canvas id="canvas"></canvas>
         <div id="hover" class="hover" hidden></div>
         <div id="colorbar" class="colorbar" hidden><span id="cb-min"></span><i id="cb-grad"></i><span id="cb-max"></span><b id="cb-label"></b></div>
+        <div id="zoom-rect" class="zoom-rect" hidden></div>
+        <div class="zoom-bar">
+          <button id="zoom-in" type="button" title="Zoom in (+)">+</button>
+          <button id="zoom-out" type="button" title="Zoom out (−)">−</button>
+          <button id="zoom-fit" type="button" title="Show the whole detector (0)">Fit</button>
+          <span id="zoom-level"></span>
+          <span class="zoom-help" title="Drag a box to zoom into it. Shift + drag to pan. Double-click to zoom in, Shift + double-click to zoom out. Ctrl + wheel or pinch to zoom. Keys: + − 0.">?</span>
+        </div>
         <div id="drop-hint" class="drop-hint">Drop a .cif file here to draw its rings</div>
       </div>
       <div id="summary" class="summary"></div>
