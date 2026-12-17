@@ -44,12 +44,7 @@ python3 -m http.server 8000
 Then open http://localhost:8000. The first visit downloads the Python runtime
 (about 10 MB, cached afterwards), so it needs an internet connection.
 
-## Deploy
 
-The `.github/workflows/pages.yml` workflow publishes the site to GitHub Pages.
-Enable Pages with source "GitHub Actions" in the repository settings, then run
-the workflow from the Actions tab (or add a `push` trigger to deploy on every
-push). Pages on a private repository needs a paid GitHub plan. Any static host works as well: copy the files as they are.
 
 ## Layout
 
