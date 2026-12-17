@@ -58,6 +58,21 @@
 
     <section class="panel convert">
       <div class="panel-head"><h2>Convert</h2></div>
+      <label class="field" id="out-axis-wrap" hidden>
+        <span>X axis</span>
+        <select id="out-axis">
+          <option value="2theta">2θ (degrees)</option>
+          <option value="q">Q = 4π sin θ / λ (Å⁻¹)</option>
+        </select>
+      </label>
+      <div id="q-opts" class="q-opts" hidden>
+        <div class="pair">
+          <label class="field"><span>Wavelength (Å)</span><input id="q-wl" type="number" step="any" min="0" placeholder="1.5406"></label>
+          <label class="field"><span>or energy (keV)</span><input id="q-kev" type="number" step="any" min="0" placeholder="8.048"></label>
+        </div>
+        <p id="q-hint" class="hint"></p>
+        <label class="check small"><input type="checkbox" id="q-override"> Use this value for every file, even those that store a wavelength</label>
+      </div>
       <label class="field">
         <span>Output format</span>
         <select id="out-format" disabled></select>

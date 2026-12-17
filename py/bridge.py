@@ -58,7 +58,19 @@ def _bytes(data) -> bytes:
 
 
 def formats() -> str:
-    return json.dumps({"version": xrdconv.__version__, "formats": xrdconv.list_formats()})
+    fmts = xrdconv.list_formats()
+    for f in fmts:  # which writers can store a Q axis (xrdconv >= 0.3)
+        f["q"] = bool(getattr(registry.get(f["name"]), "any_x_axis", False))
+    return json.dumps({"version": xrdconv.__version__, "formats": fmts,
+                       "q": hasattr(xrdconv.Pattern, "to_q")})
+
+
+def _file_wavelength(pattern):
+    """Wavelength (A) the file gives for Q, or None."""
+    try:
+        return _num(pattern.q_wavelength())
+    except (AttributeError, ValueError):
+        return None
 
 
 def _describe(pattern, handler, caught) -> dict:
@@ -91,6 +103,7 @@ def _describe(pattern, handler, caught) -> dict:
             "alpha2": _num(w.alpha2),
             "beta": _num(w.beta),
             "ratio": _num(w.ratio),
+            "for_q": _file_wavelength(pattern),
         },
         "scans": scans,
         "metadata": _jsonable(pattern.metadata),
@@ -129,15 +142,32 @@ def forget(file_id: str) -> None:
     _sources.pop(file_id, None)
 
 
-def _outputs(file_id: str, to_fmt: str, scans: str, header: bool):
+def _to_q(pattern, axis: dict):
+    """Apply the page's x-axis choice: {"x_axis": "q", "wavelength": A, "override": bool}."""
+    if (axis or {}).get("x_axis") != "q":
+        return pattern
+    if not hasattr(pattern, "to_q"):
+        raise ValueError(f"xrdconv {xrdconv.__version__} cannot convert to Q (needs 0.3 or later)")
+    given = axis.get("wavelength")
+    own = _file_wavelength(pattern)
+    if own is not None and not axis.get("override"):
+        return pattern.to_q()
+    if not given:
+        raise ValueError("the file holds no wavelength: enter the X-ray wavelength or energy")
+    return pattern.to_q(float(given))
+
+
+def _outputs(file_id: str, to_fmt: str, scans: str, header: bool, axis: dict = None):
     """Yield (name, bytes, warnings) for one input file."""
-    pattern = _patterns[file_id]
+    pattern = _to_q(_patterns[file_id], axis)
     _raw, filename = _sources[file_id]
     handler = registry.for_writing(to_fmt)
     ext = handler.extensions[0]
     if filename.lower().endswith(".gz"):
         filename = filename[:-3]
     stem = PurePath(filename).stem or "pattern"
+    if (axis or {}).get("x_axis") == "q":
+        stem += "_q"
     opts = {}
     if handler.name in ("xy", "xye", "csv"):
         opts["header"] = bool(header)
@@ -159,14 +189,21 @@ def _outputs(file_id: str, to_fmt: str, scans: str, header: bool):
         yield name + ext, data, [str(c.message) for c in caught]
 
 
-def convert(file_ids_json: str, to_fmt: str, scans: str = "all", header: bool = False) -> dict:
-    """Convert files; returns {"files": [(name, bytes)], "errors": [...], "warnings": [...]}"""
+def convert(file_ids_json: str, to_fmt: str, scans: str = "all", header: bool = False,
+            axis_json: str = "{}") -> dict:
+    """Convert files; returns {"files": [(name, bytes)], "errors": [...], "warnings": [...]}
+
+    ``axis_json`` picks the x axis: ``{"x_axis": "q", "wavelength": 1.54,
+    "override": false}`` writes Q, with the file's own wavelength unless it
+    has none or ``override`` is set.
+    """
+    axis = json.loads(axis_json or "{}")
     files, errors, warns = [], [], []
     used = set()
     for fid in json.loads(file_ids_json):
         src_name = _sources.get(fid, (b"", fid))[1]
         try:
-            for name, data, w in _outputs(fid, to_fmt, scans, header):
+            for name, data, w in _outputs(fid, to_fmt, scans, header, axis):
                 base, n = name, 2
                 while name in used:  # two inputs with the same stem
                     p = PurePath(base)

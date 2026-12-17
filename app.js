@@ -27,6 +27,7 @@ function call(cmd, args, transfer) {
 let formats = [];          // from xrdconv.list_formats()
 const files = [];          // {id, name, bytes, info, error, busy}
 let selectedId = null;
+let qSupported = false;    // xrdconv >= 0.3 can convert 2θ to Q
 let fileCounter = 0;
 
 function setRuntime(state, text) {
@@ -38,6 +39,8 @@ function setRuntime(state, text) {
 // ---- boot ---------------------------------------------------------------
 call("formats").then((res) => {
   formats = res.formats;
+  qSupported = !!res.q;
+  $("#out-axis-wrap").hidden = !qSupported;
   setRuntime("ready", "Ready");
   $("#xrdconv-version").textContent = res.version;
   fillFormatSelect();
@@ -49,7 +52,7 @@ call("formats").then((res) => {
 
 // ---- adding files -------------------------------------------------------
 const drop = $("#drop");
-$("#file-input").addEventListener("change", (e) => { addFiles(e.target.files); e.target.value = ""; });
+$("#file-input").addEventListener("change", (e) => { addFiles([...e.target.files]); e.target.value = ""; });
 ["dragenter", "dragover"].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.add("over"); }));
 ["dragleave", "drop"].forEach((t) => drop.addEventListener(t, () => drop.classList.remove("over")));
 drop.addEventListener("drop", (e) => { e.preventDefault(); addFiles(e.dataTransfer.files); });
@@ -148,6 +151,7 @@ function intensity(scan, wantCps) {
 }
 
 function renderView() {
+  updateQHint();
   const f = files.find((x) => x.id === selectedId);
   $("#view-title").textContent = f ? f.name : "Preview";
   renderInfo(f);
@@ -161,6 +165,8 @@ function renderView() {
     return;
   }
   const wantCps = $("#opt-cps").checked;
+  // plot in Q when Q output is chosen and every shown file has a wavelength
+  const plotQ = axisIsQ() && shown.every((x) => isTwoTheta(x.info.scans[0]?.x_label) && effectiveWavelength(x.info));
   const traces = [];
   let units = new Set();
   for (const file of shown) {
@@ -169,7 +175,7 @@ function renderView() {
       const converted = (wantCps && s.y_unit === "counts" && s.step_time) || (!wantCps && s.y_unit === "cps" && s.step_time);
       units.add(converted ? (wantCps ? "cps" : "counts") : s.y_unit);
       const label = shown.length > 1 ? (file.info.scans.length > 1 ? `${file.name} [${i + 1}]` : file.name) : (file.info.scans.length > 1 ? `Scan ${i + 1}` : file.name);
-      traces.push({ x: s.x, y, type: "scatter", mode: "lines", name: label, line: { width: 1.3 } });
+      traces.push({ x: plotQ ? toQ(s.x, effectiveWavelength(file.info)) : s.x, y, type: "scatter", mode: "lines", name: label, line: { width: 1.3 } });
     });
   }
   const text = cssVar("--text"), muted = cssVar("--muted"), line = cssVar("--line");
@@ -178,7 +184,7 @@ function renderView() {
     margin: { l: 64, r: 16, t: 14, b: 48 },
     paper_bgcolor: "rgba(0,0,0,0)", plot_bgcolor: "rgba(0,0,0,0)",
     font: { family: "system-ui, sans-serif", size: 12, color: text },
-    xaxis: { title: { text: xLabel === "2Theta" ? "2θ (°)" : xLabel }, gridcolor: line, zeroline: false, color: muted },
+    xaxis: { title: { text: plotQ ? "Q (Å⁻¹)" : xLabel === "2Theta" ? "2θ (°)" : xLabel }, gridcolor: line, zeroline: false, color: muted },
     yaxis: { title: { text: `Intensity (${[...units].join(" / ")})` }, type: $("#opt-log").checked ? "log" : "linear", gridcolor: line, zeroline: false, color: muted, exponentformat: "SI" },
     showlegend: traces.length > 1 && traces.length <= 20,
     legend: { orientation: "h", y: -0.18 },
@@ -186,6 +192,95 @@ function renderView() {
   };
   if (plotEl.querySelector(".empty")) plotEl.innerHTML = "";
   Plotly.react(plotEl, traces, layout, { responsive: true, displaylogo: false, toImageButtonOptions: { filename: f ? f.name : "xrd" } });
+}
+
+// ---- 2θ to Q --------------------------------------------------------------
+const HC_KEV_A = 12.398419843320026;   // λ[Å] = 12.398 / E[keV]
+const QKEY = "izipowder:q";
+
+function axisIsQ() { return qSupported && $("#out-axis").value === "q"; }
+function isTwoTheta(label) { const l = (label || "2Theta").toLowerCase().replace(/[\s-]/g, ""); return l.includes("2theta") || l.includes("twotheta"); }
+function enteredWavelength() { const v = parseFloat($("#q-wl").value); return v > 0 ? v : null; }
+
+// The file's own wavelength wins, unless "use for every file" is ticked.
+function effectiveWavelength(info) {
+  const own = info?.wavelength?.for_q ?? null;
+  const entered = enteredWavelength();
+  if ($("#q-override").checked && entered) return entered;
+  return own || entered;
+}
+
+function toQ(x, wl) { return x.map((t) => (4 * Math.PI * Math.sin((t * Math.PI) / 360)) / wl); }
+
+function roundTo(v, digits) { return String(+v.toPrecision(digits)); }
+
+$("#q-wl").addEventListener("input", () => {
+  const w = enteredWavelength();
+  $("#q-kev").value = w ? roundTo(HC_KEV_A / w, 6) : "";
+  qChanged();
+});
+$("#q-kev").addEventListener("input", () => {
+  const e = parseFloat($("#q-kev").value);
+  $("#q-wl").value = e > 0 ? roundTo(HC_KEV_A / e, 7) : "";
+  qChanged();
+});
+$("#q-override").addEventListener("change", qChanged);
+$("#out-axis").addEventListener("change", () => { applyAxisToFormats(); qChanged(); });
+
+function qChanged() {
+  localStorage.setItem(QKEY, JSON.stringify({ axis: $("#out-axis").value, wl: $("#q-wl").value, override: $("#q-override").checked }));
+  $("#q-opts").hidden = !axisIsQ();
+  updateQHint();
+  renderView();
+  refreshButtons();
+}
+
+function restoreQ() {
+  try {
+    const q = JSON.parse(localStorage.getItem(QKEY) || "{}");
+    if (q.axis) $("#out-axis").value = q.axis;
+    if (q.wl) { $("#q-wl").value = q.wl; $("#q-kev").value = roundTo(HC_KEV_A / parseFloat(q.wl), 6); }
+    $("#q-override").checked = !!q.override;
+  } catch { /* ignore a broken saved value */ }
+  applyAxisToFormats();
+  $("#q-opts").hidden = !axisIsQ();
+  updateQHint();
+}
+
+// Only XY, XYE, CSV, CHI and Excel can hold a Q axis: grey out the rest.
+function applyAxisToFormats() {
+  const q = axisIsQ();
+  for (const o of outSel.options) {
+    const f = formats.find((x) => x.name === o.value);
+    o.disabled = q && !(f && f.q);
+  }
+  if (q && outSel.selectedOptions[0]?.disabled) { outSel.value = "xy"; updateOutInfo(); }
+}
+
+function updateQHint() {
+  const hint = $("#q-hint");
+  hint.className = "hint";
+  if (!axisIsQ()) { hint.textContent = ""; return; }
+  const read = files.filter((f) => f.info);
+  const sel = files.find((f) => f.id === selectedId && f.info);
+  const entered = enteredWavelength();
+  const missing = read.filter((f) => !effectiveWavelength(f.info));
+  const parts = [];
+  if (sel) {
+    const own = sel.info.wavelength.for_q;
+    const anode = sel.info.wavelength.anode ? ` (${sel.info.wavelength.anode} Kα1)` : "";
+    if (own && !($("#q-override").checked && entered)) parts.push(`${sel.name} stores λ = ${roundTo(own, 7)} Å${anode}, used for Q.`);
+    else if (entered) parts.push(`${sel.name}: Q uses λ = ${roundTo(entered, 7)} Å (${roundTo(HC_KEV_A / entered, 6)} keV).`);
+  }
+  if (missing.length) {
+    hint.className = "hint err";
+    parts.push(missing.length === 1 && missing[0] === sel
+      ? "This file holds no wavelength: enter the wavelength or the energy."
+      : `${missing.length} file${missing.length > 1 ? "s hold" : " holds"} no wavelength: enter the wavelength or the energy.`);
+  } else if (!read.length) {
+    parts.push("Each file's own wavelength is used when it has one; the value above is for files without one.");
+  }
+  hint.textContent = parts.join(" ");
 }
 
 function renderInfo(f) {
@@ -270,6 +365,7 @@ function fillFormatSelect() {
   if (!outSel.value) outSel.value = "xy";
   outSel.disabled = false;
   updateOutInfo();
+  restoreQ();
 }
 outSel.addEventListener("change", () => { localStorage.setItem(STORE_KEY, outSel.value); updateOutInfo(); });
 
@@ -300,7 +396,8 @@ async function runConvert(ids, asZip) {
   const btns = [$("#btn-convert-one"), $("#btn-convert-all")];
   btns.forEach((b) => (b.disabled = true));
   try {
-    const res = await call("convert", { fileIds: ids, to: outSel.value, scans: $("#out-scans").value, header: $("#out-header").checked });
+    const axis = axisIsQ() ? { x_axis: "q", wavelength: enteredWavelength(), override: $("#q-override").checked } : {};
+    const res = await call("convert", { fileIds: ids, to: outSel.value, scans: $("#out-scans").value, header: $("#out-header").checked, axis });
     showList(box, res.errors, "err", "errors");
     showList(box, res.warnings, "warn", "warnings");
     if (!res.files.length) return;
@@ -312,7 +409,7 @@ async function runConvert(ids, asZip) {
       const names = res.files.map((x) => x[0]);
       const blobs = res.files.map((x) => x[1]);
       const zip = await call("zip", { names, blobs });
-      const zipName = ids.length === 1 ? files.find((f) => f.id === ids[0]).name.replace(/\.[^.]+$/, "") + `_${outSel.value}.zip` : `izipowder_${outSel.value}.zip`;
+      const zipName = ids.length === 1 ? files.find((f) => f.id === ids[0]).name.replace(/\.[^.]+$/, "") + `_${outSel.value}${axisIsQ() ? "_q" : ""}.zip` : `izipowder_${outSel.value}${axisIsQ() ? "_q" : ""}.zip`;
       download(zipName, zip);
       box.prepend(el("div", "msg ok", `Saved ${zipName}: ${names.length} file${names.length > 1 ? "s" : ""} (${sizeText(zip.length)}).`));
     }

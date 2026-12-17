@@ -95,11 +95,17 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 button.primary:hover:not(:disabled) { filter: brightness(1.08); }
 button.ghost { background: transparent; }
 button.link { border: 0; background: none; color: var(--accent); padding: 0; font-size: 13px; }
-select {
+select, input[type="number"] {
   font: inherit; width: 100%; padding: 8px; border-radius: 8px;
   border: 1px solid var(--line); background: var(--panel); color: var(--text);
 }
+input[type="number"] { box-sizing: border-box; }
 .field { display: block; margin-bottom: 10px; }
+.q-opts { border-left: 3px solid var(--accent-soft); padding-left: 10px; margin: -2px 0 12px; }
+.q-opts .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.q-opts .hint { margin: 0 0 8px; }
+.q-opts .hint.err { color: var(--err); }
+select option:disabled { color: var(--muted); }
 .field > span { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 4px; text-transform: uppercase; letter-spacing: .03em; }
 .check { display: flex; align-items: flex-start; gap: 7px; margin: 8px 0; cursor: pointer; }
 .check input { margin: 2px 0 0; }

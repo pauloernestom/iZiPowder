@@ -58,9 +58,9 @@ const commands = {
     bridge.forget(fileId);
     return true;
   },
-  async convert({ fileIds, to, scans, header }) {
+  async convert({ fileIds, to, scans, header, axis }) {
     await ready;
-    const res = bridge.convert(JSON.stringify(fileIds), to, String(scans), !!header);
+    const res = bridge.convert(JSON.stringify(fileIds), to, String(scans), !!header, JSON.stringify(axis || {}));
     const out = res.toJs({ dict_converter: Object.fromEntries });
     res.destroy();
     // out.files: [[name, Uint8Array], ...]

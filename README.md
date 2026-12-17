@@ -29,6 +29,9 @@ NeXus/HDF5, and XY / XYE / CSV text. Gzip-compressed files (`.gz`) open too. Cli
 * Summary of sample, date, wavelength and every scan, plus the raw metadata.
 * Files with several scans: keep them all (one output per scan when the
   target holds only one), merge them, or keep the first.
+* 2θ or Q (Q = 4π sin θ / λ, in Å⁻¹) on the x axis, for the plot and for XY / XYE / CSV / CHI / Excel
+  output. Each file's own wavelength is used when it stores one; for files
+  without one, enter the wavelength (Å) or the X-ray energy (keV, λ = 12.398 / E).
 * Optional header for XY / XYE / CSV output, optional Rigaku attenuator correction on reading.
 * Warnings from xrdconv (rounded counts, clipped values, uneven steps) are shown next to the result.
 
