@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>xrdconv web: XRD file converter</title>
+  <meta name="description" content="Convert X-ray powder diffraction files (Bruker RAW/BRML, XRDML, Rigaku RAS/RASX, Philips RD/UDF, GSAS, XY and more) in your browser.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M2 28 L8 26 L11 8 L14 25 L18 24 L20 15 L22 24 L30 27' fill='none' stroke='%232563eb' stroke-width='3' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+  <script src="https://cdn.jsdelivr.net/npm/plotly.js-basic-dist-min@4.3.1/plotly-basic.min.js" defer></script>
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M2 28 L8 26 L11 8 L14 25 L18 24 L20 15 L22 24 L30 27"/></svg>
+      <div>
+        <h1>xrdconv <span>web</span></h1>
+        <p>Read, view and convert X-ray powder diffraction files. Your files never leave this browser.</p>
+      </div>
+    </div>
+    <div class="top-actions">
+      <span id="runtime" class="runtime loading"><i></i><b>Loading Python runtime…</b></span>
+      <button id="btn-formats" class="ghost">Supported formats</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="panel files">
+      <div class="panel-head">
+        <h2>Files</h2>
+        <button id="btn-clear" class="link" hidden>Clear all</button>
+      </div>
+      <label id="drop" class="drop">
+        <input id="file-input" type="file" multiple>
+        <strong>Drop XRD files here</strong>
+        <span>or click to choose. Many at once is fine.</span>
+      </label>
+      <label class="check small">
+        <input type="checkbox" id="opt-attenuation">
+        Apply Rigaku attenuator factors when reading
+      </label>
+      <ul id="file-list" class="file-list"></ul>
+    </section>
+
+    <section class="panel view">
+      <div class="panel-head">
+        <h2 id="view-title">Preview</h2>
+        <div class="view-tools">
+          <label class="check small"><input type="checkbox" id="opt-overlay"> Overlay all files</label>
+          <label class="check small"><input type="checkbox" id="opt-log"> Log scale</label>
+          <label class="check small"><input type="checkbox" id="opt-cps"> Show cps</label>
+        </div>
+      </div>
+      <div id="plot" class="plot"><div class="empty">Open a file to see its pattern.</div></div>
+      <div id="info" class="info"></div>
+    </section>
+
+    <section class="panel convert">
+      <div class="panel-head"><h2>Convert</h2></div>
+      <label class="field">
+        <span>Output format</span>
+        <select id="out-format" disabled></select>
+      </label>
+      <p id="out-desc" class="hint"></p>
+      <label class="field">
+        <span>Files with several scans</span>
+        <select id="out-scans">
+          <option value="all">Keep all scans</option>
+          <option value="merge">Merge scans into one</option>
+          <option value="0">First scan only</option>
+        </select>
+      </label>
+      <label class="check" id="out-header-wrap">
+        <input type="checkbox" id="out-header"> Write a header with column names / sample info
+      </label>
+      <div class="buttons">
+        <button id="btn-convert-one" class="primary" disabled>Convert selected file</button>
+        <button id="btn-convert-all" disabled>Convert all files (.zip)</button>
+      </div>
+      <div id="messages" class="messages"></div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    Powered by <a href="https://pypi.org/project/xrdconv/" target="_blank" rel="noopener">xrdconv</a>
+    <span id="xrdconv-version"></span> running in your browser through
+    <a href="https://pyodide.org" target="_blank" rel="noopener">Pyodide</a>. MIT licensed.
+  </footer>
+
+  <dialog id="dlg-formats">
+    <form method="dialog" class="dlg-head">
+      <h2>Supported formats</h2>
+      <button class="ghost" aria-label="Close">Close</button>
+    </form>
+    <div class="table-wrap"><table id="formats-table"></table></div>
+  </dialog>
+</body>
+</html>
