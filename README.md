@@ -46,9 +46,10 @@ Then open http://localhost:8000. The first visit downloads the Python runtime
 
 ## Deploy
 
-The `.github/workflows/pages.yml` workflow publishes the site to GitHub Pages
-on every push to `main` (enable Pages with source "GitHub Actions" in the
-repository settings). Any static host works as well: copy the files as they are.
+The `.github/workflows/pages.yml` workflow publishes the site to GitHub Pages.
+Enable Pages with source "GitHub Actions" in the repository settings, then run
+the workflow from the Actions tab (or add a `push` trigger to deploy on every
+push). Pages on a private repository needs a paid GitHub plan. Any static host works as well: copy the files as they are.
 
 ## Layout
 
