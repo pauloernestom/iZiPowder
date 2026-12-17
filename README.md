@@ -1,4 +1,4 @@
-# xrdconv web
+# iZiPowder
 
 A graphical, in-browser converter for X-ray powder diffraction files, built on
 the [xrdconv](https://pypi.org/project/xrdconv/) Python library.
@@ -7,7 +7,7 @@ Drop one or many diffraction files on the page to see each pattern, its
 wavelength, scans and metadata, then convert them to any of the 22 writable
 formats. A single file downloads directly; several files download as a zip.
 
-![xrdconv web](docs/screenshot.jpg)
+![iZiPowder](docs/screenshot.jpg)
 
 Everything runs in the browser: xrdconv runs under
 [Pyodide](https://pyodide.org) (Python compiled to WebAssembly) inside a web

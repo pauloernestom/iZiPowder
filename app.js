@@ -245,7 +245,7 @@ function fmt(v) {
 
 // ---- conversion ---------------------------------------------------------
 const outSel = $("#out-format");
-const STORE_KEY = "xrdconv-web:out-format";
+const STORE_KEY = "izipowder:out-format";
 
 function fillFormatSelect() {
   outSel.innerHTML = "";
@@ -312,7 +312,7 @@ async function runConvert(ids, asZip) {
       const names = res.files.map((x) => x[0]);
       const blobs = res.files.map((x) => x[1]);
       const zip = await call("zip", { names, blobs });
-      const zipName = ids.length === 1 ? files.find((f) => f.id === ids[0]).name.replace(/\.[^.]+$/, "") + `_${outSel.value}.zip` : `xrdconv_${outSel.value}.zip`;
+      const zipName = ids.length === 1 ? files.find((f) => f.id === ids[0]).name.replace(/\.[^.]+$/, "") + `_${outSel.value}.zip` : `izipowder_${outSel.value}.zip`;
       download(zipName, zip);
       box.prepend(el("div", "msg ok", `Saved ${zipName}: ${names.length} file${names.length > 1 ? "s" : ""} (${sizeText(zip.length)}).`));
     }
