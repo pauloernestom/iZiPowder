@@ -15,7 +15,7 @@ const DEG = G.DEG;
 const DEFAULTS = {
   det: "EIGER2", model: "4M",
   energy: 21, dist: 150, rota: 0, tilt: 0, yoff: 0, xoff: 0, bsdist: 40, bs: 2,
-  unit: "tth", overlay: "none", nlines: 10, pol: 0.99,
+  unit: "d", overlay: "none", nlines: 10, pol: 0.99, v: 2,
   ref: "none", minint: 1,
   cell: { a: 5, b: 5, c: 5, al: 90, be: 90, ga: 90, cen: "P" },
   res: { sensor: "Si", thick: 0.45, sample: 0.3, div: 0.05, bw: 1.4e-4 },
@@ -53,7 +53,10 @@ function loadState() {
     if (h) s = JSON.parse(decodeURIComponent(escape(atob(h[1]))));
   } catch { s = null; }
   if (!s) try { s = JSON.parse(localStorage.getItem("izipowder-planner") || "null"); } catch { s = null; }
-  return merge(structuredClone(DEFAULTS), s || {});
+  const st = merge(structuredClone(DEFAULTS), s || {});
+  // states saved before v2 had 2θ as the default unit, whose grid does not move with energy
+  if (s && !s.v) { st.unit = "d"; st.v = 2; }
+  return st;
 }
 function mergeInto(base, extra) {
   if (!extra || typeof extra !== "object") return base;
@@ -485,8 +488,11 @@ function draw() {
   rings.forEach((r, i) => {
     const col = cmapCss(rings.length > 1 ? 0.1 + (0.85 * i) / (rings.length - 1) : 0.5);
     c.strokeStyle = col;
-    c.lineWidth = 2;
+    // with a sample shown, the grid steps back so the sample's rings stand out
+    c.lineWidth = refStruct ? 1.2 : 2;
+    c.setLineDash(refStruct ? [6, 4] : []);
     const segs = strokeConic(r.tth);
+    c.setLineDash([]);
     const lab = labelPoint(segs);
     if (lab) labels.push({ ...lab, text: r.label, col });
   });
@@ -573,6 +579,15 @@ function fmt(x, digits = 4) {
   return String(+x.toPrecision(digits));
 }
 
+const D_MANTISSA = [1, 1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.8, 2, 2.2, 2.5, 2.8, 3, 3.5, 4, 4.5, 5, 6, 7, 8, 9, 10];
+function roundD(d) {
+  const p = Math.pow(10, Math.floor(Math.log10(d)));
+  const m = d / p;
+  let best = D_MANTISSA[0];
+  for (const x of D_MANTISSA) if (Math.abs(Math.log(x / m)) < Math.abs(Math.log(best / m))) best = x;
+  return +(best * p).toPrecision(3);
+}
+
 function gridRings() {
   if (S.nlines <= 0) return [];
   const U = G.UNITS[S.unit];
@@ -582,12 +597,13 @@ function gridRings() {
   const tmin = Math.max(cov.min, 0.2 * DEG, S.bs > 0 ? Math.atan(S.bs / 2 / S.bsdist) : 0);
   const out = [];
   if (S.unit === "d") {
-    // evenly spaced in 2theta, labels rounded to two significant figures in d
+    // Fixed d-spacings from a list of round values, picked to spread evenly in
+    // 2θ. They are the same d values at every energy, so the rings move on the
+    // detector when the energy or the geometry changes.
     const seen = new Set();
     for (let i = 1; i <= S.nlines; i++) {
       const t = tmin + ((tmax - tmin) * i) / S.nlines;
-      let d = U.from(t, lam);
-      d = +d.toPrecision(d >= 10 ? 2 : 2);
+      const d = roundD(U.from(t, lam));
       if (seen.has(d)) continue;
       seen.add(d);
       const tt = U.to(d, lam);
