@@ -57,6 +57,43 @@
         </div>
       </div>
       <div id="plot" class="plot"><div class="empty">Open a file to see its pattern.</div></div>
+      <div id="bg-panel" class="bg-panel" hidden>
+        <div class="bg-head">
+          <h3>Background</h3>
+          <div id="bg-mode" class="seg" role="group" aria-label="Background mode">
+            <button type="button" data-mode="off" aria-pressed="true">Off</button>
+            <button type="button" data-mode="manual" aria-pressed="false">Manual points</button>
+            <button type="button" data-mode="auto" aria-pressed="false">Automatic</button>
+          </div>
+        </div>
+        <div id="bg-manual" class="bg-row" hidden>
+          <label class="field inline"><span>Polynomial order</span><select id="bg-order"><option value="1">1</option><option value="2">2</option><option value="3" selected>3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option><option value="9">9</option><option value="10">10</option></select></label>
+          <div class="bg-points">
+            <p id="bg-points-hint" class="hint"></p>
+            <div id="bg-chips" class="chips"></div>
+          </div>
+          <div class="bg-btns">
+            <button type="button" id="bg-undo" class="small" disabled>Undo</button>
+            <button type="button" id="bg-clear" class="small" disabled>Clear points</button>
+          </div>
+        </div>
+        <div id="bg-auto" class="bg-row" hidden>
+          <label class="field inline"><span>Method</span>
+            <select id="bg-method">
+              <option value="snip">SNIP (peak clipping)</option>
+              <option value="poly">Iterative polynomial</option>
+            </select>
+          </label>
+          <label class="field inline" id="bg-width-wrap"><span id="bg-width-label">Peak width (°2θ)</span><input id="bg-width" type="number" step="any" min="0" placeholder="auto"></label>
+          <label class="field inline" id="bg-porder-wrap" hidden><span>Polynomial order</span><select id="bg-porder"><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4" selected>4</option><option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option><option value="9">9</option><option value="10">10</option></select></label>
+          <p id="bg-auto-hint" class="hint"></p>
+        </div>
+        <div id="bg-foot" class="bg-row foot-row" hidden>
+          <label class="check small"><input type="checkbox" id="bg-subtract"> Subtract background from the plot and the converted files</label>
+          <button type="button" id="bg-download" class="link" disabled>Download background curve</button>
+        </div>
+        <p id="bg-msg" class="hint err" hidden></p>
+      </div>
       <div id="info" class="info"></div>
     </section>
 

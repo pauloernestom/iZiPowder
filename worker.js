@@ -58,9 +58,14 @@ const commands = {
     bridge.forget(fileId);
     return true;
   },
-  async convert({ fileIds, to, scans, header, axis }) {
+  async background({ fileId, spec }) {
     await ready;
-    const res = bridge.convert(JSON.stringify(fileIds), to, String(scans), !!header, JSON.stringify(axis || {}));
+    return JSON.parse(bridge.background(fileId, JSON.stringify(spec || {})));
+  },
+  async convert({ fileIds, to, scans, header, axis, bg, part }) {
+    await ready;
+    const res = bridge.convert(JSON.stringify(fileIds), to, String(scans), !!header, JSON.stringify(axis || {}),
+      JSON.stringify(bg || {}), part || "net");
     const out = res.toJs({ dict_converter: Object.fromEntries });
     res.destroy();
     // out.files: [[name, Uint8Array], ...]

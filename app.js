@@ -28,6 +28,7 @@ let formats = [];          // from xrdconv.list_formats()
 const files = [];          // {id, name, bytes, info, error, busy}
 let selectedId = null;
 let qSupported = false;    // xrdconv >= 0.3 can convert 2θ to Q
+let bgSupported = false;   // xrdconv >= 0.4 can remove backgrounds
 let fileCounter = 0;
 
 function setRuntime(state, text) {
@@ -41,6 +42,9 @@ call("formats").then((res) => {
   formats = res.formats;
   qSupported = !!res.q;
   $("#out-axis-wrap").hidden = !qSupported;
+  bgSupported = !!res.background;
+  $("#bg-panel").hidden = !bgSupported;
+  restoreBg();
   setRuntime("ready", "Ready");
   $("#xrdconv-version").textContent = res.version;
   fillFormatSelect();
@@ -81,6 +85,7 @@ async function inspectFile(f) {
     // copy the bytes: the worker gets its own buffer
     const res = await call("inspect", { fileId: f.id, bytes: f.bytes.slice(), filename: f.name, options });
     if (res.error) { f.error = res.error; f.info = null; } else { f.info = res; f.error = null; }
+    f.bg = null;  // the data changed: recompute the background
   } catch (err) {
     f.error = err.message;
   }
@@ -152,6 +157,7 @@ function intensity(scan, wantCps) {
 
 function renderView() {
   updateQHint();
+  renderBgPanel();
   const f = files.find((x) => x.id === selectedId);
   $("#view-title").textContent = f ? f.name : "Preview";
   renderInfo(f);
@@ -159,7 +165,7 @@ function renderView() {
   const overlay = $("#opt-overlay").checked;
   const shown = overlay ? files.filter((x) => x.info) : f && f.info ? [f] : [];
   if (!shown.length || !window.Plotly) {
-    if (window.Plotly && plotEl.data) Plotly.purge(plotEl);
+    if (window.Plotly && plotEl.data) { Plotly.purge(plotEl); delete plotEl.dataset.bgBound; }
     plotEl.innerHTML = `<div class="empty">${f && f.error ? "This file could not be read." : f ? "Reading…" : "Open a file to see its pattern."}</div>`;
     if (!window.Plotly && shown.length) window.addEventListener("load", renderView, { once: true });
     return;
@@ -169,14 +175,35 @@ function renderView() {
   const plotQ = axisIsQ() && shown.every((x) => isTwoTheta(x.info.scans[0]?.x_label) && effectiveWavelength(x.info));
   const traces = [];
   let units = new Set();
+  const subtract = bgSubtracting();
+  const xOf = (file, x) => (plotQ ? toQ(x, effectiveWavelength(file.info)) : x);
   for (const file of shown) {
+    const bgRes = bgSupported && bg.mode !== "off" ? backgroundFor(file) : null;
     file.info.scans.forEach((s, i) => {
-      const y = intensity(s, wantCps);
+      const curve = bgRes?.scans?.[i]?.y;
+      const y = subtract && curve ? intensity({ ...s, y: s.y.map((v, k) => v - curve[k]) }, wantCps) : intensity(s, wantCps);
       const converted = (wantCps && s.y_unit === "counts" && s.step_time) || (!wantCps && s.y_unit === "cps" && s.step_time);
       units.add(converted ? (wantCps ? "cps" : "counts") : s.y_unit);
       const label = shown.length > 1 ? (file.info.scans.length > 1 ? `${file.name} [${i + 1}]` : file.name) : (file.info.scans.length > 1 ? `Scan ${i + 1}` : file.name);
-      traces.push({ x: plotQ ? toQ(s.x, effectiveWavelength(file.info)) : s.x, y, type: "scatter", mode: "lines", name: label, line: { width: 1.3 } });
+      traces.push({ x: xOf(file, s.x), y, type: "scatter", mode: "lines", name: label, line: { width: 1.3 }, meta: "data" });
     });
+    // the background curve and its anchor points, for the selected file
+    if (bgRes && !subtract && file === f) {
+      bgRes.scans.forEach((b, i) => {
+        if (!b.y) return;
+        const s = file.info.scans[i];
+        traces.push({ x: xOf(file, s.x), y: intensity({ ...s, y: b.y }, wantCps), type: "scatter", mode: "lines",
+          name: file.info.scans.length > 1 ? `Background ${i + 1}` : "Background", meta: "bg",
+          line: { width: 1.6, dash: "dash", color: BG_COLOR }, hoverinfo: "skip" });
+      });
+      const anchors = bgRes.scans.flatMap((b, i) => b.anchors.map(([ax, ay]) => ({ ax, ay, s: file.info.scans[i] })));
+      if (bg.mode === "manual" && anchors.length) {
+        traces.push({ x: xOf(file, anchors.map((a) => a.ax)), y: anchors.map((a) => intensity({ ...a.s, y: [a.ay] }, wantCps)[0]),
+          customdata: anchors.map((a) => a.ax), type: "scatter", mode: "markers", name: "Anchor points", meta: "anchors",
+          marker: { size: 11, color: cssVar("--panel"), line: { color: BG_COLOR, width: 2.2 } },
+          hovertemplate: "anchor %{x:.4g}<br>click to remove<extra></extra>" });
+      }
+    }
   }
   const text = cssVar("--text"), muted = cssVar("--muted"), line = cssVar("--line");
   const xLabel = shown[0].info.scans[0]?.x_label || "2Theta";
@@ -185,13 +212,205 @@ function renderView() {
     paper_bgcolor: "rgba(0,0,0,0)", plot_bgcolor: "rgba(0,0,0,0)",
     font: { family: "system-ui, sans-serif", size: 12, color: text },
     xaxis: { title: { text: plotQ ? "Q (Å⁻¹)" : xLabel === "2Theta" ? "2θ (°)" : xLabel }, gridcolor: line, zeroline: false, color: muted },
-    yaxis: { title: { text: `Intensity (${[...units].join(" / ")})` }, type: $("#opt-log").checked ? "log" : "linear", gridcolor: line, zeroline: false, color: muted, exponentformat: "SI" },
+    yaxis: { title: { text: `${subtract ? "Net intensity" : "Intensity"} (${[...units].join(" / ")})` }, type: $("#opt-log").checked && !subtract ? "log" : "linear", gridcolor: line, zeroline: subtract, zerolinecolor: muted, color: muted, exponentformat: "SI" },
+    hovermode: picking() ? "x" : "closest",
     showlegend: traces.length > 1 && traces.length <= 20,
     legend: { orientation: "h", y: -0.18 },
     colorway: ["#2563eb", "#dc2626", "#16a34a", "#9333ea", "#ea580c", "#0891b2", "#be185d", "#65a30d"],
   };
   if (plotEl.querySelector(".empty")) plotEl.innerHTML = "";
   Plotly.react(plotEl, traces, layout, { responsive: true, displaylogo: false, toImageButtonOptions: { filename: f ? f.name : "xrd" } });
+  plotEl.classList.toggle("picking", picking());
+  if (!plotEl.dataset.bgBound) { plotEl.on("plotly_click", onPlotClick); plotEl.dataset.bgBound = "1"; }
+}
+
+// ---- background --------------------------------------------------------------
+// Settings are shared by every file, anchor points belong to each file
+// (f.points, in the file's own axis, normally 2θ). The curve is computed by
+// xrdconv in the worker and cached per file (f.bg) for the current settings.
+const BG_COLOR = "#ea580c";
+const BGKEY = "izipowder:bg";
+const bg = { mode: "off", order: 3, method: "snip", width: "", porder: 4, subtract: false };
+
+function picking() { return bgSupported && bg.mode === "manual" && !bg.subtract; }
+function bgSubtracting() { return bgSupported && bg.mode !== "off" && bg.subtract; }
+
+// The description sent to Python, or null when this file has no background.
+function bgSpec(file) {
+  if (!bgSupported || bg.mode === "off" || !file?.info) return null;
+  if (bg.mode === "manual") {
+    if (!file.points?.length) return null;
+    return { mode: "manual", points: [...file.points], order: bg.order };
+  }
+  if (bg.method === "poly") return { mode: "auto", method: "poly", order: bg.porder };
+  const w = parseFloat(bg.width);
+  return { mode: "auto", method: "snip", width: w > 0 ? w : null };
+}
+
+// Cached curve for the current settings; asks the worker when it is stale
+// (and keeps showing the old curve until the new one arrives).
+function backgroundFor(file) {
+  const spec = bgSpec(file);
+  if (!spec) return null;
+  const key = JSON.stringify(spec);
+  if (file.bg?.key === key) return file.bg;
+  if (file.bgPending !== key) {
+    file.bgPending = key;
+    call("background", { fileId: file.id, spec }).then((res) => {
+      if (file.bgPending !== key) return;
+      file.bgPending = null;
+      file.bg = { key, ...res };
+      renderView();
+    }).catch((err) => { file.bgPending = null; file.bg = { key, error: err.message, scans: [] }; renderView(); });
+  }
+  return file.bg && !file.bg.error && file.bg.scans?.length === file.info.scans.length ? file.bg : null;
+}
+
+function selectedFile() { return files.find((x) => x.id === selectedId && x.info); }
+
+// 2θ for a position on the plot (the plot may be in Q).
+function plotToFileX(file, x) {
+  const plotQ = axisIsQ() && isTwoTheta(file.info.scans[0]?.x_label) && effectiveWavelength(file.info);
+  if (!plotQ) return x;
+  const s = (x * effectiveWavelength(file.info)) / (4 * Math.PI);
+  return Math.abs(s) <= 1 ? (360 / Math.PI) * Math.asin(s) : null;
+}
+
+function onPlotClick(ev) {
+  if (!picking()) return;
+  const f = selectedFile();
+  if (!f || !ev?.points?.length) return;
+  const hit = ev.points.find((p) => p.data.meta === "anchors");
+  if (hit) {   // a click on an anchor removes it
+    const ax = hit.customdata;
+    const i = f.points.reduce((best, v, k) => (Math.abs(v - ax) < Math.abs(f.points[best] - ax) ? k : best), 0);
+    f.points.splice(i, 1);
+  } else {
+    const p = ev.points.find((q) => q.data.meta === "data") || ev.points[0];
+    const x = plotToFileX(f, p.x);
+    if (x === null || !Number.isFinite(x)) return;
+    f.points = [...(f.points || []), +x.toPrecision(8)];
+  }
+  renderView();
+}
+
+function setBgMode(mode) {
+  bg.mode = mode;
+  saveBg();
+  renderView();
+}
+
+$("#bg-mode").addEventListener("click", (e) => { const b = e.target.closest("button[data-mode]"); if (b) setBgMode(b.dataset.mode); });
+$("#bg-order").addEventListener("change", (e) => { bg.order = +e.target.value; saveBg(); renderView(); });
+$("#bg-porder").addEventListener("change", (e) => { bg.porder = +e.target.value; saveBg(); renderView(); });
+$("#bg-method").addEventListener("change", (e) => { bg.method = e.target.value; saveBg(); renderView(); });
+let widthTimer = null;
+$("#bg-width").addEventListener("input", (e) => {
+  clearTimeout(widthTimer);
+  widthTimer = setTimeout(() => { bg.width = e.target.value; saveBg(); renderView(); }, 250);
+});
+$("#bg-subtract").addEventListener("change", (e) => { bg.subtract = e.target.checked; saveBg(); renderView(); });
+$("#bg-undo").addEventListener("click", () => { const f = selectedFile(); if (f?.points?.length) { f.points.pop(); renderView(); } });
+$("#bg-clear").addEventListener("click", () => { const f = selectedFile(); if (f) { f.points = []; renderView(); } });
+$("#bg-download").addEventListener("click", () => downloadBackground());
+
+function saveBg() {
+  const { mode, order, method, width, porder, subtract } = bg;
+  localStorage.setItem(BGKEY, JSON.stringify({ mode: mode === "manual" ? "off" : mode, order, method, width, porder, subtract }));
+}
+function restoreBg() {
+  try { Object.assign(bg, JSON.parse(localStorage.getItem(BGKEY) || "{}")); } catch { /* ignore */ }
+  $("#bg-order").value = bg.order;
+  $("#bg-porder").value = bg.porder;
+  $("#bg-method").value = bg.method;
+  $("#bg-width").value = bg.width;
+  $("#bg-subtract").checked = bg.subtract;
+  renderBgPanel();
+}
+
+function renderBgPanel() {
+  if (!bgSupported) return;
+  for (const b of $("#bg-mode").querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.mode === bg.mode));
+  $("#bg-manual").hidden = bg.mode !== "manual";
+  $("#bg-auto").hidden = bg.mode !== "auto";
+  $("#bg-foot").hidden = bg.mode === "off";
+  $("#bg-width-wrap").hidden = bg.method !== "snip";
+  $("#bg-porder-wrap").hidden = bg.method !== "poly";
+  const f = selectedFile();
+  const plotQ = f && axisIsQ() && isTwoTheta(f.info.scans[0]?.x_label) && effectiveWavelength(f.info);
+  const label = f?.info.scans[0]?.x_label || "2Theta";
+  const own = isTwoTheta(label) ? "°2θ" : label;
+  $("#bg-width-label").textContent = `Peak width (${own})`;
+  if (f) {
+    const s = f.info.scans;
+    const range = Math.max(...s.map((x) => x.stop)) - Math.min(...s.map((x) => x.start));
+    $("#bg-width").placeholder = `auto (${roundTo(Math.abs(range) / 30, 3)})`;
+  }
+  $("#bg-auto-hint").textContent = bg.method === "snip"
+    ? "Features narrower than the width are clipped as peaks; broader humps stay in the background."
+    : "Fits the polynomial, pulls down the points above it and refits until only the baseline is left.";
+
+  // manual points
+  const pts = f?.points || [];
+  const res = f && f.bg && f.bg.key === JSON.stringify(bgSpec(f)) ? f.bg : null;
+  const eff = res?.scans?.map((x) => x.order).filter((o) => o !== null) ?? [];
+  let hint;
+  if (!f) hint = "Open a file, then click its pattern to place points.";
+  else if (bg.subtract) hint = "Untick “Subtract background” to edit the points.";
+  else if (!pts.length) hint = "Click the pattern between the peaks to place anchor points; click a point to remove it.";
+  else {
+    hint = `${pts.length} point${pts.length > 1 ? "s" : ""}.`;
+    if (eff.length && Math.min(...eff) < bg.order) hint += ` Order lowered to ${Math.min(...eff)}: add points for order ${bg.order} (needs ${bg.order + 1}).`;
+  }
+  $("#bg-points-hint").textContent = hint;
+  const chips = $("#bg-chips");
+  chips.innerHTML = "";
+  [...pts].map((x, i) => ({ x, i })).sort((a, b) => a.x - b.x).forEach(({ x, i }) => {
+    const shown = plotQ ? toQ([x], effectiveWavelength(f.info))[0] : x;
+    const c = el("span", "chip", fmt(+shown.toPrecision(5)));
+    const rm = el("button", "", "×");
+    rm.type = "button";
+    rm.title = "Remove this point";
+    rm.addEventListener("click", () => { f.points.splice(i, 1); renderView(); });
+    c.append(rm);
+    chips.append(c);
+  });
+  $("#bg-undo").disabled = !pts.length;
+  $("#bg-clear").disabled = !pts.length;
+  $("#bg-download").disabled = !bgSpec(f);
+
+  const errs = res ? [res.error, ...(res.scans || []).map((x) => x.error)].filter(Boolean) : [];
+  $("#bg-msg").hidden = !errs.length;
+  $("#bg-msg").textContent = errs.join(" ");
+}
+
+// Background description per file id, for the files to convert.
+function bgForConvert(ids) {
+  if (!bgSubtracting()) return { bg: {}, skipped: [] };
+  const out = {}, skipped = [];
+  for (const id of ids) {
+    const f = files.find((x) => x.id === id);
+    const spec = bgSpec(f);
+    if (spec) out[id] = spec; else skipped.push(f.name);
+  }
+  return { bg: out, skipped };
+}
+
+async function downloadBackground() {
+  const f = selectedFile();
+  const spec = bgSpec(f);
+  if (!spec) return;
+  const box = $("#messages");
+  box.innerHTML = "";
+  try {
+    const axis = axisIsQ() ? { x_axis: "q", wavelength: enteredWavelength(), override: $("#q-override").checked } : {};
+    const res = await call("convert", { fileIds: [f.id], to: outSel.value, scans: $("#out-scans").value, header: $("#out-header").checked, axis, bg: { [f.id]: spec }, part: "background" });
+    showList(box, res.errors, "err", "errors");
+    showList(box, res.warnings, "warn", "warnings");
+    await saveResults(res.files, [f.id], "_bg");
+  } catch (err) {
+    box.append(el("div", "msg err", err.message));
+  }
 }
 
 // ---- 2θ to Q --------------------------------------------------------------
@@ -397,27 +616,35 @@ async function runConvert(ids, asZip) {
   btns.forEach((b) => (b.disabled = true));
   try {
     const axis = axisIsQ() ? { x_axis: "q", wavelength: enteredWavelength(), override: $("#q-override").checked } : {};
-    const res = await call("convert", { fileIds: ids, to: outSel.value, scans: $("#out-scans").value, header: $("#out-header").checked, axis });
+    const { bg: bgs, skipped } = bgForConvert(ids);
+    const res = await call("convert", { fileIds: ids, to: outSel.value, scans: $("#out-scans").value, header: $("#out-header").checked, axis, bg: bgs });
     showList(box, res.errors, "err", "errors");
-    showList(box, res.warnings, "warn", "warnings");
-    if (!res.files.length) return;
-    if (!asZip && res.files.length === 1) {
-      const [name, bytes] = res.files[0];
-      download(name, bytes);
-      box.prepend(el("div", "msg ok", `Saved ${name} (${sizeText(bytes.length)}).`));
-    } else {
-      const names = res.files.map((x) => x[0]);
-      const blobs = res.files.map((x) => x[1]);
-      const zip = await call("zip", { names, blobs });
-      const zipName = ids.length === 1 ? files.find((f) => f.id === ids[0]).name.replace(/\.[^.]+$/, "") + `_${outSel.value}${axisIsQ() ? "_q" : ""}.zip` : `izipowder_${outSel.value}${axisIsQ() ? "_q" : ""}.zip`;
-      download(zipName, zip);
-      box.prepend(el("div", "msg ok", `Saved ${zipName}: ${names.length} file${names.length > 1 ? "s" : ""} (${sizeText(zip.length)}).`));
-    }
+    showList(box, [...skipped.map((n) => `${n}: no background points picked, written without subtraction.`), ...res.warnings], "warn", "warnings");
+    await saveResults(res.files, ids, "", asZip);
   } catch (err) {
     box.append(el("div", "msg err", err.message));
   } finally {
     refreshButtons();
   }
+}
+
+// Download one file, or a zip when there are several (or asZip).
+async function saveResults(results, ids, suffix, asZip = false) {
+  const box = $("#messages");
+  if (!results.length) return;
+  if (!asZip && results.length === 1) {
+    const [name, bytes] = results[0];
+    download(name, bytes);
+    box.prepend(el("div", "msg ok", `Saved ${name} (${sizeText(bytes.length)}).`));
+    return;
+  }
+  const names = results.map((x) => x[0]);
+  const blobs = results.map((x) => x[1]);
+  const zip = await call("zip", { names, blobs });
+  const tag = `${suffix}_${outSel.value}${axisIsQ() ? "_q" : ""}`;
+  const zipName = ids.length === 1 ? files.find((f) => f.id === ids[0]).name.replace(/\.[^.]+$/, "") + `${tag}.zip` : `izipowder${tag}.zip`;
+  download(zipName, zip);
+  box.prepend(el("div", "msg ok", `Saved ${zipName}: ${names.length} file${names.length > 1 ? "s" : ""} (${sizeText(zip.length)}).`));
 }
 
 // Show up to 4 messages; fold the rest away.

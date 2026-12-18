@@ -32,6 +32,18 @@ NeXus/HDF5, and XY / XYE / CSV text. Gzip-compressed files (`.gz`) open too. Cli
 * 2θ or Q (Q = 4π sin θ / λ, in Å⁻¹) on the x axis, for the plot and for XY / XYE / CSV / CHI / Excel
   output. Each file's own wavelength is used when it stores one; for files
   without one, enter the wavelength (Å) or the X-ray energy (keV, λ = 12.398 / E).
+* Background removal, under the plot:
+  * **Manual points**: click the pattern between the peaks to place anchor
+    points (click a point, or its chip, to remove it; Undo, Clear points), and
+    pick the polynomial order (1 to 10, lowered automatically when there are
+    too few points). Each point takes the local intensity of the pattern.
+  * **Automatic**: SNIP peak clipping (with the widest feature that counts as a
+    peak, default 1/30 of the scan) or an iterative polynomial fit of a chosen order.
+  * The curve is drawn live over the data. **Subtract background** plots the net
+    pattern and writes it in the converted files; **Download background curve**
+    saves the curve itself in the chosen format and x axis. Points are kept per
+    file; the method and orders apply to every file.
+  * Works in 2θ or Q; the background is always fitted on the file's own axis.
 * Optional header for XY / XYE / CSV output, optional Rigaku attenuator correction on reading.
 * Warnings from xrdconv (rounded counts, clipped values, uneven steps) are shown next to the result.
 
