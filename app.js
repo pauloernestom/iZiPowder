@@ -208,6 +208,9 @@ function renderView() {
   const text = cssVar("--text"), muted = cssVar("--muted"), line = cssVar("--line");
   const xLabel = shown[0].info.scans[0]?.x_label || "2Theta";
   const layout = {
+    // keep the user's zoom while points are added or the background changes;
+    // a new file, axis, overlay, scale or the net view starts unzoomed
+    uirevision: [overlay ? "all" : selectedId, plotQ ? "q" : "2t", $("#opt-log").checked, wantCps, subtract].join("|"),
     margin: { l: 64, r: 16, t: 14, b: 48 },
     paper_bgcolor: "rgba(0,0,0,0)", plot_bgcolor: "rgba(0,0,0,0)",
     font: { family: "system-ui, sans-serif", size: 12, color: text },
